@@ -1,0 +1,50 @@
+{
+ "grades": [
+  {
+   "courseid": 4110,
+   "grade": "-",
+   "rawgrade": null
+  },
+  {
+   "courseid": 4103,
+   "grade": "88.36",
+   "rawgrade": "88.35556"
+  },
+  {
+   "courseid": 4104,
+   "grade": "-",
+   "rawgrade": null
+  },
+  {
+   "courseid": 4105,
+   "grade": "72.45",
+   "rawgrade": "72.45455"
+  },
+  {
+   "courseid": 4106,
+   "grade": "58.33",
+   "rawgrade": "58.33333"
+  },
+  {
+   "courseid": 4109,
+   "grade": "-",
+   "rawgrade": null
+  },
+  {
+   "courseid": 4107,
+   "grade": "9.25",
+   "rawgrade": "9.25000"
+  },
+  {
+   "courseid": 4108,
+   "grade": "-",
+   "rawgrade": null
+  },
+  {
+   "courseid": 4102,
+   "grade": "-",
+   "rawgrade": null
+  }
+ ],
+ "warnings": []
+}

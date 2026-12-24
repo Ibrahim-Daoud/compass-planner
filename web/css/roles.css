@@ -1,0 +1,23 @@
+/* roles.css: the role question, the role card and the role-specific setup rows. Uses the tokens of app.css. */
+
+.role-choices { display: flex; flex-direction: column; gap: var(--s-8); margin: 0; padding: 0; border: 0; min-width: 0; }
+.role-choices legend { margin-bottom: var(--s-8); padding: 0; }
+.role-choice {
+  display: flex; align-items: flex-start; gap: var(--s-12); min-height: 44px; padding: var(--s-8) var(--s-12);
+  border: 1px solid var(--border-strong); border-radius: var(--r-md); cursor: pointer;
+}
+.role-choice:has(.role-radio:checked) { border-color: var(--accent); background: var(--accent-soft-2); }
+.role-radio { margin-top: 3px; accent-color: var(--accent); }
+
+.setup-container-row { grid-template-columns: 1fr 1.6fr; }
+.setup-container-row > select { grid-column: 1 / -1; max-width: 14rem; }
+.setup-routine-head { display: grid; grid-template-columns: minmax(0, 1fr) 8rem; gap: var(--s-8); }
+
+.setting-control.role-pages { flex-direction: column; align-items: flex-start; gap: var(--s-4); }
+.setup-progress p { flex: none; white-space: nowrap; }
+.term-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-12); margin-bottom: var(--s-16); }
+.term-banner[hidden] { display: none; }
+
+/* Taught courses and projects: lines on their cards and the button under an exam date. */
+.card-line { overflow-wrap: anywhere; }
+.date-plan { margin-top: var(--s-4); }

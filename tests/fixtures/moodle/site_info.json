@@ -1,0 +1,19 @@
+{
+ "sitename": "Example University",
+ "username": "student1",
+ "firstname": "Test",
+ "lastname": "Student",
+ "fullname": "Test Student",
+ "lang": "en",
+ "userid": 4242,
+ "siteurl": "https://moodle.example.edu",
+ "userpictureurl": "",
+ "release": "5.1 (Build: 20270412)",
+ "version": "2025100600.00",
+ "functions": [
+  {
+   "name": "core_webservice_get_site_info",
+   "version": "2024"
+  }
+ ]
+}

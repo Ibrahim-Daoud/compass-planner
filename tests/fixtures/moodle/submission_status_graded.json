@@ -1,0 +1,160 @@
+{
+ "lastattempt": {
+  "submission": {
+   "id": 5701,
+   "userid": 4242,
+   "attemptnumber": 0,
+   "timecreated": 1820058012,
+   "timemodified": 1821199330,
+   "timestarted": null,
+   "status": "submitted",
+   "groupid": 0,
+   "assignment": 31006,
+   "latest": 1,
+   "plugins": [
+    {
+     "type": "file",
+     "name": "File submissions",
+     "fileareas": [
+      {
+       "area": "submission_files",
+       "files": [
+        {
+         "filename": "student_file1.pdf",
+         "filepath": "/",
+         "filesize": 481200,
+         "fileurl": "https://example.invalid/file",
+         "timemodified": 1821199330,
+         "mimetype": "application/pdf",
+         "isexternalfile": false,
+         "icon": "f/pdf"
+        },
+        {
+         "filename": "student_file2.ipynb",
+         "filepath": "/",
+         "filesize": 18350,
+         "fileurl": "https://example.invalid/file",
+         "timemodified": 1821199330,
+         "mimetype": "application/json",
+         "isexternalfile": false,
+         "icon": "f/json"
+        },
+        {
+         "filename": "student_file3.csv",
+         "filepath": "/",
+         "filesize": 612,
+         "fileurl": "https://example.invalid/file",
+         "timemodified": 1821199330,
+         "mimetype": "text/csv",
+         "isexternalfile": false,
+         "icon": "f/spreadsheet"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "comments",
+     "name": "Submission comments"
+    }
+   ]
+  },
+  "submissiongroupmemberswhoneedtosubmit": [],
+  "submissionsenabled": true,
+  "locked": false,
+  "graded": true,
+  "canedit": false,
+  "caneditowner": false,
+  "cansubmit": false,
+  "extensionduedate": 1821214740,
+  "timelimit": 0,
+  "blindmarking": false,
+  "gradingstatus": "graded",
+  "usergroups": [
+   1,
+   2
+  ]
+ },
+ "feedback": {
+  "grade": {
+   "id": 5801,
+   "assignment": 31006,
+   "userid": 4242,
+   "attemptnumber": 0,
+   "timecreated": 1820217979,
+   "timemodified": 1821032084,
+   "grader": 9001,
+   "grade": "81.00000"
+  },
+  "gradefordisplay": "81.00 / 100.00",
+  "gradeddate": 1821032084,
+  "plugins": [
+   {
+    "type": "comments",
+    "name": "Feedback comments",
+    "fileareas": [
+     {
+      "area": "feedback",
+      "files": []
+     }
+    ],
+    "editorfields": [
+     {
+      "name": "comments",
+      "description": "Feedback comments",
+      "text": "",
+      "format": 0
+     }
+    ]
+   },
+   {
+    "type": "editpdf",
+    "name": "Annotate PDF",
+    "fileareas": [
+     {
+      "area": "download",
+      "files": []
+     },
+     {
+      "area": "combined",
+      "files": []
+     },
+     {
+      "area": "partial",
+      "files": []
+     },
+     {
+      "area": "importhtml",
+      "files": []
+     },
+     {
+      "area": "pages",
+      "files": []
+     },
+     {
+      "area": "readonlypages",
+      "files": []
+     },
+     {
+      "area": "stamps",
+      "files": []
+     },
+     {
+      "area": "tmp_jpg_to_pdf",
+      "files": []
+     },
+     {
+      "area": "tmp_rotated_jpg",
+      "files": []
+     }
+    ]
+   }
+  ]
+ },
+ "assignmentdata": {
+  "attachments": {
+   "intro": []
+  }
+ },
+ "warnings": []
+}

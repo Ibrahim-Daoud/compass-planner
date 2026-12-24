@@ -1,0 +1,25 @@
+{
+ "lastattempt": {
+  "submissiongroupmemberswhoneedtosubmit": [],
+  "submissionsenabled": true,
+  "locked": false,
+  "graded": false,
+  "canedit": true,
+  "caneditowner": false,
+  "cansubmit": true,
+  "extensionduedate": 0,
+  "timelimit": 0,
+  "blindmarking": false,
+  "gradingstatus": "notgraded",
+  "usergroups": [
+   1,
+   2
+  ]
+ },
+ "assignmentdata": {
+  "attachments": {
+   "intro": []
+  }
+ },
+ "warnings": []
+}

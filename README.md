@@ -1,0 +1,113 @@
+# Compass
+
+Compass is a calm, local-first study and time planner for students. It helps you see what matters today, keep track of
+courses, deadlines and absences, and plan your week without overbooking yourself. It works offline, and your data stays
+on your computer.
+
+![Compass: the Today page with two exams ahead, the study plan and the day's schedule](docs/screenshot.jpg)
+
+## Install
+
+1. Download `Compass-Setup-x.y.z.exe` from the [Releases page](https://github.com/Ibrahim-Daoud/compass/releases).
+2. Optional but recommended: check the download against the SHA-256 value on the release page. In PowerShell:
+   `Get-FileHash .\Compass-Setup-x.y.z.exe -Algorithm SHA256`
+3. Run it. Windows SmartScreen may warn that the app is from an unknown publisher, because the installer is not
+   signed. Choose **More info**, then **Run anyway**. The default install is per user and needs no administrator
+   rights.
+4. Open **Compass** from the Start menu. It starts in the background and opens in your browser.
+
+Compass needs Windows 10 or 11 and a current browser. Mac builds are in beta and have not been tested on a real Mac.
+
+## First steps
+
+The first time you open Compass, a short setup asks what it needs to plan for you. It begins with **What will you use
+Compass for?** (Studying, Teaching or Something else), which sets the wording, the pages shown and the steps that
+follow. A student is asked for:
+
+1. Your name, university and programme.
+2. Your week: when it starts, class days, wake and sleep times, and the last day of term.
+3. Your courses (or import a calendar file, .ics).
+4. Your timetable: the days and times each class meets.
+5. Your midterm and final dates, as far as you know them.
+6. Which extra pages you want (club, career, research, prayer times).
+7. Optional connections: your Moodle address, Windows notifications, start with Windows.
+
+If you teach, setup asks for the term and the courses you teach, and skips exam dates. For something else, it asks for
+your projects and weekly routines instead of courses and exams.
+
+Every step can be skipped, and you can run it again from Settings under General. After that, open **Today** each morning:
+it counts down to your exams, lays out study sessions before them and suggests at most three priorities.
+
+For students and instructors: when a term is over, **Start a new term** in Settings under General sets up the next
+one. Today also offers it from a week after the last day of term.
+
+## What it does
+
+- **Today planner.** At most three priorities a day (academic first, then a commitment, then something optional). It
+  never plans more than a set share of your free time, keeps buffers around classes, and pauses optional work on heavy
+  days.
+- **Calendar.** Classes, exams and your own events, with weekly recurrence, one-day changes, and .ics import and export.
+- **Courses.** Lecture times, absences against the limit, grades and standing, deadlines, and email drafts to
+  instructors that you copy and send yourself.
+- **Moodle sync.** Reads deadlines and grades from any Moodle site that allows the mobile web service. It is read
+  only: Compass never writes to Moodle, and what it adds on your side can be undone.
+- **Tell Compass.** An optional assistant for typing or dictating a change ("move the lab report to Friday"). It runs
+  on a local model through [Ollama](https://ollama.com) on your own computer. Nothing is sent to a cloud service.
+- **Windows notifications** for exams and new deadlines, and an option to start with Windows. Both are off until you
+  turn them on.
+- **Study tools.** Flashcards, study guides and a focus timer.
+- **Weekly review** with a few short questions.
+- **Optional sections** you can switch on in Settings: a club board for decisions and people, career goals, research
+  work, and prayer times.
+- **Backups.** A copy is saved on every start (the newest 14 are kept). You can also download a backup file and restore
+  from one in Settings.
+- **New term.** Settings > General > Start a new term archives the courses you pick, sets the new dates and lists past
+  terms. Nothing is deleted, and a `before-term` backup is saved first (the newest 5 are kept).
+
+## Where your data lives
+
+Everything is in `%LOCALAPPDATA%\Compass`:
+
+- `compass.db`: your data (a single SQLite file)
+- `backups\`: automatic and manual backups
+- `compass.log`: a log file, for troubleshooting
+
+Compass does not use any online storage. Keep `compass.db` out of OneDrive and similar sync tools, because syncing a
+database that is open can damage it. Use the backups for safekeeping instead.
+
+## Uninstall
+
+Use **Apps > Installed apps** in Windows. Your data is kept. To remove it as well, delete the `%LOCALAPPDATA%\Compass`
+folder afterwards.
+
+## Privacy
+
+- No accounts and no telemetry. There is no Compass server.
+- Network calls: the update check below is on by default and can be switched off; everything else happens only if you turn it on:
+  - **Moodle**, to the address you enter, once you connect your account. Your Moodle key is not stored in the database:
+    on Windows it is in Credential Manager, and on macOS and Linux it is in a file in the data folder that only your user
+    account can read (not encrypted).
+  - **Ollama**, on this computer (localhost), if you use Tell Compass.
+  - **A daily check for new releases** on GitHub. It asks for the latest version number and nothing else. Turn it off in
+    Settings under General.
+- The server listens on `127.0.0.1` only, so other computers cannot reach it.
+- Compass has no sign-in, so while it is running, any program or other user account on the same computer can connect
+  to it and read or change your data: do not use it on a computer you share with people you do not trust.
+
+## Development
+
+```
+python -m unittest discover -s tests       # backend tests
+node --test tests/web                      # frontend tests (Node 22, no packages)
+python app/server.py --no-browser --port 8777 --db %TEMP%\compass-dev\dev.db
+```
+
+The backend is Python 3 standard library plus SQLite. The frontend is vanilla JavaScript with no build step.
+
+- `docs/API-NOTES.md` covers the API.
+- `docs/FRONTEND.md` covers the frontend conventions.
+- `docs/PACKAGING.md` covers building the installer and making a release.
+
+## License
+
+MIT. See `LICENSE`.

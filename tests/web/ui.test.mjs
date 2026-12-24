@@ -1,0 +1,48 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { h, svg, safeHref } from '../../web/js/ui.js';
+
+// Just enough DOM for h() and svg(): it records what they set. Removed again after each use.
+function withDom(fn) {
+  const before = { Node: globalThis.Node, document: globalThis.document };
+  class Node {}
+  const element = () => Object.assign(new Node(), {
+    attrs: {}, style: { cssText: '' }, classList: { add() {} }, append() {}, addEventListener() {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+  });
+  Object.assign(globalThis, { Node, document: { createElement: element, createElementNS: element, createTextNode: () => new Node() } });
+  try { return fn(); } finally { Object.assign(globalThis, before); }
+}
+
+const UNSAFE = ['javascript:alert(1)', 'JavaScript:alert(1)', '  javascript:alert(1)', 'java\nscript:alert(1)',
+  'java\tscript:alert(1)', '\u0001javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:x', 'file:///etc/passwd'];
+const SAFE = ['#/today', '#/courses/3', '/api/backup/download', '/api/export.ics?scope=all',
+  'https://github.com/a/b/releases', 'http://127.0.0.1:8765/'];
+
+test('safeHref allows web and in-app links only', () => {
+  for (const url of SAFE) assert.equal(safeHref(url), true, url);
+  for (const url of UNSAFE) assert.equal(safeHref(url), false, JSON.stringify(url));
+});
+
+test('h() and svg() drop an unsafe href and keep a safe one', () => {
+  withDom(() => {
+    for (const url of UNSAFE) {
+      assert.equal(h('a', { href: url }, 'x').attrs.href, undefined, JSON.stringify(url));
+      assert.equal(svg('a', { href: url }).attrs.href, undefined, JSON.stringify(url));
+      assert.equal(svg('a', { 'xlink:href': url }).attrs['xlink:href'], undefined, JSON.stringify(url));
+    }
+    for (const url of SAFE) {
+      assert.equal(h('a', { href: url }, 'x').attrs.href, url);
+      assert.equal(svg('a', { href: url }).attrs.href, url);
+    }
+  });
+});
+
+test('svg() sets styles the way the content security policy allows (not as a style attribute)', () => {
+  withDom(() => {
+    const el = svg('circle', { style: '--ring: #123456', cx: 1 });
+    assert.equal(el.style.cssText, '--ring: #123456');
+    assert.equal(el.attrs.style, undefined);
+    assert.equal(el.attrs.cx, '1');
+  });
+});

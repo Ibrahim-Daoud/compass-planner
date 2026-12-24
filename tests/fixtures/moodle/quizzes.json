@@ -1,0 +1,32 @@
+{
+ "quizzes": [
+  {
+   "id": 5101,
+   "coursemodule": 41026,
+   "course": 4110,
+   "name": "BHV 650 Demand Theory Midterm 1",
+   "intro": "<p>Intro removed from this test fixture.</p>",
+   "introformat": 1,
+   "introfiles": [],
+   "section": 21,
+   "visible": true,
+   "groupmode": 1,
+   "groupingid": 0,
+   "lang": "",
+   "enableaitools": 0,
+   "enabledaiactions": "{\"explain_text\":1,\"generate_text\":1,\"generate_image\":1}",
+   "timeopen": 1822217400,
+   "timeclose": 1822222800,
+   "timelimit": 4500,
+   "preferredbehaviour": "deferredfeedback",
+   "attempts": 1,
+   "grademethod": 1,
+   "decimalpoints": 2,
+   "questiondecimalpoints": -1,
+   "sumgrades": 100,
+   "grade": 100,
+   "hasfeedback": 0
+  }
+ ],
+ "warnings": []
+}

@@ -1,0 +1,48 @@
+{
+ "events": [
+  {
+   "id": 900001,
+   "name": "Project survey closes",
+   "modulename": "feedback",
+   "instance": 501,
+   "eventtype": "close",
+   "timestart": 1823799600,
+   "timesort": 1823799600,
+   "overdue": false,
+   "course": {
+    "id": 4104,
+    "shortname": "SW 610 - A1/B1 (Fall 27-28)"
+   }
+  },
+  {
+   "id": 900002,
+   "name": "Lab 9 is due",
+   "modulename": "assign",
+   "instance": 99999,
+   "eventtype": "due",
+   "timestart": 1823799600,
+   "timesort": 1823799600,
+   "overdue": false,
+   "course": {
+    "id": 4107,
+    "shortname": "SW 614 L - A1/A2/A3/B1/B2 (Fall 27-28)"
+   }
+  },
+  {
+   "id": 900003,
+   "name": "Reading quiz opens",
+   "modulename": "feedback",
+   "instance": 502,
+   "eventtype": "open",
+   "timestart": 1823449600,
+   "timesort": 1823449600,
+   "overdue": false,
+   "course": {
+    "id": 4104,
+    "shortname": "SW 610 - A1/B1 (Fall 27-28)"
+   }
+  }
+ ],
+ "firstid": 900001,
+ "lastid": 900003
+}

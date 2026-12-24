@@ -1,0 +1,84 @@
+{
+ "lastattempt": {
+  "submission": {
+   "id": 5701,
+   "userid": 4242,
+   "attemptnumber": 0,
+   "timecreated": 1820058012,
+   "timemodified": 1821199330,
+   "timestarted": null,
+   "status": "submitted",
+   "groupid": 0,
+   "assignment": 31006,
+   "latest": 1,
+   "plugins": [
+    {
+     "type": "file",
+     "name": "File submissions",
+     "fileareas": [
+      {
+       "area": "submission_files",
+       "files": [
+        {
+         "filename": "student_file1.pdf",
+         "filepath": "/",
+         "filesize": 481200,
+         "fileurl": "https://example.invalid/file",
+         "timemodified": 1821199330,
+         "mimetype": "application/pdf",
+         "isexternalfile": false,
+         "icon": "f/pdf"
+        },
+        {
+         "filename": "student_file2.ipynb",
+         "filepath": "/",
+         "filesize": 18350,
+         "fileurl": "https://example.invalid/file",
+         "timemodified": 1821199330,
+         "mimetype": "application/json",
+         "isexternalfile": false,
+         "icon": "f/json"
+        },
+        {
+         "filename": "student_file3.csv",
+         "filepath": "/",
+         "filesize": 612,
+         "fileurl": "https://example.invalid/file",
+         "timemodified": 1821199330,
+         "mimetype": "text/csv",
+         "isexternalfile": false,
+         "icon": "f/spreadsheet"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "type": "comments",
+     "name": "Submission comments"
+    }
+   ]
+  },
+  "submissiongroupmemberswhoneedtosubmit": [],
+  "submissionsenabled": true,
+  "locked": false,
+  "graded": false,
+  "canedit": false,
+  "caneditowner": false,
+  "cansubmit": false,
+  "extensionduedate": 0,
+  "timelimit": 0,
+  "blindmarking": false,
+  "gradingstatus": "notgraded",
+  "usergroups": [
+   1,
+   2
+  ]
+ },
+ "assignmentdata": {
+  "attachments": {
+   "intro": []
+  }
+ },
+ "warnings": []
+}

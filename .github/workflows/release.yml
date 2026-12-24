@@ -1,0 +1,146 @@
+name: Release
+
+# Push a tag like v1.0.1 (it must match VERSION in app/__init__.py) to build and publish the installer.
+# The Mac downloads (beta) are added to the release afterwards, so a Mac failure never holds back Windows.
+# Nothing is published unless the tests passed. The token can only read, except in the jobs that publish.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Python tests
+        run: python -m unittest discover -s tests
+      - name: Frontend tests
+        run: node --test tests/web
+
+  test-mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Python tests
+        run: python -m unittest discover -s tests
+      - name: Frontend tests
+        run: node --test tests/web
+
+  release:
+    needs: test
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Check the tag matches VERSION
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $init = Get-Content app/__init__.py -Raw
+          if ($init -notmatch 'VERSION\s*=\s*"([^"]+)"') { throw "VERSION not found" }
+          if ("v$($Matches[1])" -ne $env:TAG) { throw "Tag $env:TAG does not match VERSION $($Matches[1])" }
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller==6.22.3
+      - name: Install Inno Setup if missing
+        shell: pwsh
+        run: |
+          $paths = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          if (-not ($paths | Where-Object { Test-Path $_ })) { choco install innosetup --version=6.7.1 -y --no-progress }
+      - name: Build
+        shell: pwsh
+        run: ./packaging/build.ps1 -Python (Get-Command python).Source
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $tag = $env:TAG
+          $files = Get-ChildItem dist -Filter "Compass-Setup-*" | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Compass $($tag.TrimStart('v'))" --generate-notes
+          }
+          gh release upload $tag $files --clobber
+
+  mac:
+    needs: [release, test-mac]       # the Windows installer is already published by now
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false               # one kind of Mac failing does not stop the other
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Install PyInstaller
+        run: python -m pip install pyinstaller==6.22.3
+      - name: Build
+        run: sh packaging/build-mac.sh
+      - name: Smoke test
+        run: sh packaging/mac-smoke.sh
+      - name: Add the disk image to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/Compass-*-macos-*.dmg dist/Compass-*-macos-*.dmg.sha256 --clobber
+
+  mac-notes:
+    needs: [release, mac]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}       # also when only one Mac build worked
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Say in the release notes that the Mac download is a beta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -q 'macos-.*\.dmg$'; then
+            echo "No Mac download on this release."
+            exit 0
+          fi
+          gh release view "$TAG" --json body --jq .body > notes.md
+          if grep -q 'macOS (beta)' notes.md; then exit 0; fi
+          cat >> notes.md <<'NOTE'
+
+          **macOS (beta):** not yet tried by a person on a real Mac. `arm64` is for Apple silicon, `x64` for Intel.
+          The app is not signed, so the first launch is blocked: open System Settings > Privacy & Security and press
+          Open Anyway.
+          NOTE
+          gh release edit "$TAG" --notes-file notes.md
