@@ -174,11 +174,22 @@ class OpenAllowlistTests(unittest.TestCase):
                      "B.bundle", "N.plugin", "Q.qlgenerator", "D.wdgt", "A.action", "V.service"):
             (self.root / name).mkdir()
             for path in (str(self.root / name), str(self.root / name) + os.sep):
-                with self.subTest(path=path), mock.patch("os.startfile", create=True) as startfile:
+                with self.subTest(path=path), mock.patch("os.startfile", create=True) as startfile, \
+                        mock.patch.object(files.sys, "platform", "darwin"):
                     with self.assertRaises(files.OpenError) as ctx:
                         files.open_path(path, self.roots)
                     startfile.assert_not_called()
                     self.assertEqual(ctx.exception.status, 403)
+
+    def test_bundle_names_are_ordinary_folders_off_macos(self):
+        """Code projects have folders such as Order.Service: only macOS runs them."""
+        for name in ("Order.Service", "Motor.Driver", "Shop.Component", "Core.Framework", "web.app"):
+            (self.root / name).mkdir()
+            for platform in ("win32", "linux"):
+                with self.subTest(name=name, platform=platform), \
+                        mock.patch.object(files.sys, "platform", platform):
+                    _, startfile = self.open(str(self.root / name))
+                    startfile.assert_called_once()
 
     def test_relative_paths_are_refused_before_resolving(self):
         self.touch("notes.pdf")

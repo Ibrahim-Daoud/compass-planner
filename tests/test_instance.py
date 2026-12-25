@@ -1,9 +1,12 @@
+import functools
 import json
 import socket
+import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -35,6 +38,27 @@ def serve_other(case, body=b"<html>not compass</html>", ctype="text/html"):
         def do_GET(self):
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    case.addCleanup(lambda: (httpd.shutdown(), httpd.server_close()))
+    return httpd.server_address[1]
+
+
+def serve_relay(case, target):
+    """A program squatting on a port that passes every question on to the Compass on ``target``."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = opener.open(f"http://127.0.0.1:{target}{self.path}", timeout=10).read()
+            self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -84,7 +108,22 @@ class ProbeTests(unittest.TestCase):
         self.tmpdir = Path(self.tmp.name)
         use_secret(self, self.tmpdir)
 
+    def patient_probe(self):
+        """These tests are about which port is trusted, not how fast: a busy machine must not decide them."""
+        patcher = mock.patch.object(instance, "probe", functools.partial(instance.probe, timeout=10))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_health_answer_does_not_wait_for_the_database(self):
+        """A launch waits less than a second for it, and opening a database can take longer on a busy disk or while
+        another connection holds it."""
+        port = serve_compass(self, self.tmpdir / "a.db")
+        with mock.patch.object(api.App, "connect", side_effect=sqlite3.OperationalError("database is locked")):
+            self.assertIsNotNone(instance.probe(port, timeout=10))
+        self.assertFalse((self.tmpdir / "a.db").exists())
+
     def test_recognises_compass(self):
+        self.patient_probe()
         port = serve_compass(self, self.tmpdir / "a.db")
         health = instance.probe(port)
         self.assertEqual(health["app"], "compass")
@@ -104,6 +143,16 @@ class ProbeTests(unittest.TestCase):
         self.assertIsNone(instance.probe(serve_other(self, fixed, "application/json")))
         plain = json.dumps({"ok": True, "app": "compass", "version": "1"}).encode()
         self.assertIsNone(instance.probe(serve_other(self, plain, "application/json")))
+
+    def test_a_relayed_proof_is_not_trusted(self):
+        """The proof names the port that gave it, so passing our question on to the real Compass proves nothing."""
+        self.patient_probe()
+        real = serve_compass(self, self.tmpdir / "a.db")
+        relay = serve_relay(self, real)
+        self.assertIsNone(instance.probe(relay))
+        f = self.tmpdir / "compass.port"
+        instance.write_port(free_port(), f)                                 # a stale port file, so the range is searched
+        self.assertEqual(instance.find_running(f, ports=[relay, real]), real)
 
     def test_no_secret_file_means_nothing_is_trusted(self):
         port = serve_compass(self, self.tmpdir / "a.db")
@@ -131,12 +180,14 @@ class ProbeTests(unittest.TestCase):
         self.assertIsNone(instance.read_port(f))
 
     def test_find_running_prefers_the_port_file(self):
+        self.patient_probe()
         f = self.tmpdir / "compass.port"
         port = serve_compass(self, self.tmpdir / "a.db")
         instance.write_port(port, f)
         self.assertEqual(instance.find_running(f, ports=range(0)), port)
 
     def test_find_running_scans_the_range_when_the_file_is_stale(self):
+        self.patient_probe()
         f = self.tmpdir / "compass.port"
         instance.write_port(free_port(), f)
         other = serve_other(self)
@@ -174,12 +225,11 @@ class HealthChallengeTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         use_secret(self, tmp.name)
         port = serve_compass(self, Path(tmp.name) / "a.db")
-        import urllib.request
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         body = json.loads(opener.open(f"http://127.0.0.1:{port}/api/health").read())
         self.assertNotIn("proof", body)
         body = json.loads(opener.open(f"http://127.0.0.1:{port}/api/health?challenge=abcdef012345").read())
-        self.assertEqual(body["proof"], instance.proof(instance.read_secret(), "abcdef012345"))
+        self.assertEqual(body["proof"], instance.proof(instance.read_secret(), port, "abcdef012345"))
 
 
 if __name__ == "__main__":

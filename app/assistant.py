@@ -194,13 +194,15 @@ def _reconcile_type(item: dict, words: str) -> None:
         fields["type"] = found[0]
 
 
+#: "family" alone is no sign (family law, font family); the family's company or business is.
+FAMILY_FIRM = r"family(?:'?s)? (?:company|business)"
 CATEGORY_WORDS = (
     ("club", re.compile(r"\bclub\b")),
     ("research", re.compile(r"\b(?:research|ra work|ra hours)\b")),
-    ("personal", re.compile(r"\b(?:gym|bank|errands?|groceries|grocery|dentist|family|part-?time job)\b")),
+    ("personal", re.compile(rf"\b(?:gym|bank|errands?|groceries|grocery|dentist|{FAMILY_FIRM}|part-?time job)\b")),
 )
 LAB_WORK = re.compile(r"\b(?:lab work|the lab|my lab)\b")
-WORK_WORDS = re.compile(r"\b(?:job|lab work|work)\b")
+WORK_WORDS = re.compile(rf"\b(?:job|lab work|work|{FAMILY_FIRM})\b")
 
 
 def _reconcile_category(item: dict, ctx: "assistant_rules.Ctx", prepared: str) -> None:

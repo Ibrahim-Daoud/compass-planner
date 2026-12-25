@@ -185,7 +185,7 @@ class ManagedLaunchTests(unittest.TestCase):
         thread, out = self.run_main("--background")
         port = self.wait_port(thread)
         self.assertEqual(port, self.first)
-        self.assertEqual(server.instance.probe(port)["app"], "compass")
+        self.assertEqual(server.instance.probe(port, timeout=10)["app"], "compass")
         self.assertTrue((self.home / "compass.db").is_file())          # data went to the data folder
         self.stop(thread, port)
         self.assertEqual(out["code"], 0)

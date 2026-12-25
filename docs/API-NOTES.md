@@ -297,12 +297,12 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
 - `GET /api/resources/scan?course_id=` -> array `[{name, path, rel, ext, size, mtime, modified, is_guide}]` (course `folder_path`, depth 3, max 200, newest first).
 - `POST /api/open {path}` -> `{opened: <resolved path>}`. 400 for URLs, empty or **non-absolute** paths
   (`os.path.isabs`, checked before anything is resolved); 403 outside allowed roots (course folders + `allowed_roots`);
-  404 if it does not exist. Folders open, except those macOS treats as programs or plug-ins (`.app`, `.pkg`,
+  404 if it does not exist. Folders open, except, on macOS only, those it treats as programs or plug-ins (`.app`, `.pkg`,
   `.workflow`, `.prefPane` and the like: `files.BUNDLE_EXTENSIONS`, 403). A file opens only if its extension is on the **allowlist**
   `.pdf .doc .docx .ppt .pptx .xls .xlsx .csv .txt .md .html .htm .png .jpg .jpeg .gif .webp .svg .zip`
   (anything else, including no extension, is 403 "not programs or scripts"). Root, case, UNC and junction checks are
   unchanged (the path is resolved before comparing).
-- `POST /api/backup` -> `{path}`. `GET /api/health` -> `{ok: true, version}`.
+- `POST /api/backup` -> `{path}`. `GET /api/health` -> `{ok: true, app: "compass", version}`, answered without opening the database.
 
 ## Tell Compass, step 1: validate, apply, undo, log
 
@@ -468,7 +468,7 @@ Credential Manager test uses a throwaway `Compass-test-<uuid>` target and delete
 
 `GET|POST|DELETE /api/moodle/handler` reads, writes or removes Compass's per-user handler for `moodlemobile://`
 links (`app/linkhandler.py`): one key, `HKCU\Software\Classes\moodlemobile`, whose command runs
-`pythonw tools\moodle_link.py "%1"`. The helper posts the link to `POST /api/moodle/connect` (same checks as the
+`pythonw tools\moodle_link.py -- "%1"` (after `--` a link cannot pass for an option). The helper posts the link to `POST /api/moodle/connect` (same checks as the
 paste box: the 10-minute passport, the key test, Credential Manager) and shows one Windows message. It removes the
 single `/` Windows appends to links it hands over (base64 may contain `/`, so only when that leaves 4n characters).
 Status: `{available, on, current, other_app}`; `current` is false when the folder or Python moved (Settings offers
@@ -898,7 +898,7 @@ One fixed command: `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy B
 - **Restore** copies the upload to a temp file, rejects `user_version < 1` or newer than this app, migrates it, and
   refuses every trigger and view before migrating (by type, whatever its name) and then any table or index a fresh
   database does not have. SQLite's own tables are exempt by exact name only. Tables must match in columns (name,
-  type, not null, key), foreign keys and constraint words, indexes in their SQL; column order and defaults may
+  type, not null, key), foreign keys and constraint words (counted outside comments and quoted text), indexes in their SQL; column order and defaults may
   differ, because upgraded databases differ there. Course folders and allowed roots that are network (UNC) paths are
   cleared (restore only; typing one in stays allowed), and the message says so. Every settings row is re-validated
   (unknown keys and invalid values are dropped). Only then is it copied into the live database; any SQLite error comes
@@ -910,9 +910,11 @@ One fixed command: `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy B
 - **Moodle key and address.** The key is saved together with the Moodle address that issued it
   (`Compass/MoodleHost` in Credential Manager). It is only used while the configured address is still that one;
   changing `moodle_url` forgets the key and the status shows `needs_reconnect`. The calendar link is host-checked at use.
-- **Instance proof.** `GET /api/health?challenge=N` also returns `proof = HMAC-SHA256(secret, N)`, where the secret is
-  the random value in `compass.secret` in the data folder. `--quit`, `--moodle-link`, `tools/moodle_link.py` and a second launch only trust a
-  port that returns a valid proof. Writes check Host / Origin / `X-Compass` before the body is read.
+- **Instance proof.** `GET /api/health?challenge=N` also returns `proof = HMAC-SHA256(secret, "<port>:N")`, where the
+  secret is the random value in `compass.secret` in the data folder and the port is the one the server listens on (a
+  program on another port cannot pass the question on). `--quit`, `--moodle-link`, `tools/moodle_link.py` and a second
+  launch only trust a port that returns a valid proof for itself. Writes check Host / Origin / `X-Compass` before the
+  body is read.
 - **Known limitation (shared PCs).** Other routes have no login: any process or Windows user that can reach
   127.0.0.1:8765-8775 can call the API of a running Compass (the Host/Origin/`X-Compass` checks stop web pages, not
   local programs). The data folder is per user, so the secret keeps the other user from impersonating Compass, but not

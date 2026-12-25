@@ -16,7 +16,7 @@ import { todayTeaching } from '../teachkit.js';
 import { termBanner } from '../termbanner.js';
 import * as D from '../dates.js';
 import { currentSession, onFocusChange } from './focus.js';
-import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer } from '../todaykit.js';
+import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone } from '../todaykit.js';
 import { restoreOccurrence, movedChip } from '../occurrences.js';
 import { occurrenceOf, skippedLabel } from '../occurrencekit.js';
 import * as MC from '../moodlecardkit.js';
@@ -256,7 +256,7 @@ export async function render(root, ctx) {
       store.set('onboarding', { ...ob, items: merged, done_count: done, complete: dismissed || done === merged.length, dismissed });
     }
 
-    const storedDone = new Map((Array.isArray(stored.items) ? stored.items : []).map((i) => [i?.key, !!i?.done]));
+    const storedDone = onboardingDone(stored);
     const items = ob.items
       .filter((i) => i.key !== 'club_people' || moduleOn(store.get('settings'), 'club'))
       .map((i) => ({ ...i, manual: storedDone.get(i.key) || false }));

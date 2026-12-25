@@ -86,6 +86,8 @@ _INTERNAL_TABLES = frozenset({"sqlite_sequence", "sqlite_stat1", "sqlite_stat2",
 #: Words that change how a table treats rows. Compared by count, not the whole CREATE TABLE text: columns added by
 #: an upgrade sit at the end, and some older defaults differ, in files Compass itself made.
 _SHAPE_WORDS = re.compile(r"\b(AUTOINCREMENT|CHECK|COLLATE|CONFLICT|DEFERRABLE|GENERATED|STRICT|UNIQUE|WITHOUT)\b")
+#: Comments and quoted text, taken in one pass from the left: a quote inside a comment must not start a string.
+_NOT_WORDS = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|/\*.*?(?:\*/|\Z)""", re.DOTALL)
 _CODE = re.compile(r"\s*CREATE\s+(TEMP\w*\s+)?(TRIGGER|VIEW)\b", re.IGNORECASE)
 
 
@@ -103,7 +105,7 @@ def _shape(conn: sqlite3.Connection, kind: str, name: str, sql: str):
     columns = frozenset((r[1], r[2].upper(), r[3], r[5], r[6]) for r in
                         conn.execute("SELECT * FROM pragma_table_xinfo(?)", (name,)))
     keys = frozenset(tuple(r)[2:] for r in conn.execute("SELECT * FROM pragma_foreign_key_list(?)", (name,)))
-    words = sorted(_SHAPE_WORDS.findall(re.sub(r"'[^']*'", "''", sql).upper()))
+    words = sorted(_SHAPE_WORDS.findall(_NOT_WORDS.sub(" ", sql).upper()))
     return columns, keys, tuple(words)
 
 

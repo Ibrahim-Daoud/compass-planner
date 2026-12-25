@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
+import compass_main
 from app import instance, linkhandler
 from tests.test_api import ApiCase
 from tests.test_instance import serve_compass, use_secret
@@ -91,7 +92,7 @@ class FakeCompass:
                 challenge = self.path.partition("challenge=")[2]
                 health = {"ok": True, "app": "compass"}
                 if proves:
-                    health["proof"] = instance.proof(instance.read_secret(), challenge)
+                    health["proof"] = instance.proof(instance.read_secret(), self.server.server_address[1], challenge)
                 payload = json.dumps(health).encode()
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(payload)))
@@ -166,6 +167,14 @@ class ToolTests(unittest.TestCase):
             code, result = self.run_tool("--port", str(fake.port), LINK)
         self.assertEqual((code, result), (1, {"ok": False, "message": tool.NOT_RUNNING}))
         self.assertEqual(fake.received, [])
+
+    def test_the_installed_app_takes_nothing_but_a_link_from_the_link(self):
+        """``--moodle-link`` is followed by whatever the browser sent, here the name of an option."""
+        said = []
+        with mock.patch.object(compass_main, "_load_moodle_link", return_value=tool), \
+                mock.patch.object(tool, "report", lambda ok, message, result_file: said.append((ok, result_file))):
+            code = compass_main.main(["--moodle-link", f"--result-file={self.home / 'planted.json'}"])
+        self.assertEqual((code, said), (2, [(False, None)]))            # report is replaced: no message box
 
     def test_flags_cannot_be_abbreviated(self):
         self.assertIsNone(tool.parse_args(["--po", "1", LINK]).port)
@@ -262,6 +271,14 @@ class FrozenCommandTests(unittest.TestCase):
         self.assertIn("moodle_link.py", cmd)
         self.assertTrue(cmd.endswith('"%1"'))
         self.assertNotIn("--moodle-link", cmd)
+
+    def test_the_link_cannot_add_options(self):
+        """Windows pastes the link into the command, so a quote in it could end the argument and start an option."""
+        with mock.patch.object(linkhandler.paths, "frozen", return_value=False):
+            cmd = linkhandler.command(extra=("--scheme", "compass-test-x"))
+        self.assertTrue(cmd.endswith(' --scheme compass-test-x -- "%1"'), cmd)
+        args = tool.parse_args(["--", LINK, "--result-file", "elsewhere.json"])
+        self.assertEqual((args.link, args.result_file, args.port), (LINK, None, None))
 
 
 if __name__ == "__main__":

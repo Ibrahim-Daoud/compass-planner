@@ -55,3 +55,8 @@ export function attendanceClick(current, clicked) {
 export function nextPrayer(prayers, now) {
   return (prayers || []).find((p) => p && p.end > now) || null;
 }
+
+/** Which "Start here" items the stored setting marks as done, by key. The setting may hold anything. */
+export function onboardingDone(stored) {
+  return new Map((Array.isArray(stored.items) ? stored.items : []).map((i) => [i?.key, !!i?.done]));
+}

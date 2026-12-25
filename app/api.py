@@ -171,10 +171,12 @@ class Request:
 ROUTES: list[tuple[str, re.Pattern, callable]] = []
 
 
-def route(method: str, pattern: str):
+def route(method: str, pattern: str, database: bool = True):
+    """``database=False``: the route answers without opening the database (``rq.conn`` is None)."""
     compiled = re.compile(pattern)
 
     def decorator(fn):
+        fn.database = database
         ROUTES.append((method, compiled, fn))
         return fn
     return decorator
@@ -229,6 +231,8 @@ def handle(app: App, method: str, target: str, headers, body: bytes = b"") -> Re
             matched_path = True
             if verb != method:
                 continue
+            if not getattr(fn, "database", True):
+                return json_response(fn(Request(app, method, path, query, headers, body, None)))
             conn = app.connect()
             try:
                 rq = Request(app, method, path, query, headers, body, conn)
@@ -302,13 +306,15 @@ def _scored_tasks(rq: Request, tasks: list[dict]) -> list[dict]:
 # Core endpoints
 # --------------------------------------------------------------------------
 
-@route("GET", r"/api/health")
+@route("GET", r"/api/health", database=False)
 def h_health(rq):
-    """Also how a second launch tells a running Compass from some other program on the same port."""
+    """Also how a second launch tells a running Compass from some other program on the same port. It waits less
+    than a second for the answer, so this never touches the database."""
     out = {"ok": True, "app": "compass", "version": VERSION}
     challenge = rq.query.get("challenge")
-    if challenge and rq.app.secret and re.fullmatch(r"[0-9A-Za-z]{8,128}", challenge):
-        out["proof"] = instance.proof(rq.app.secret, challenge)       # shows the caller we hold the user's secret
+    if challenge and rq.app.secret and rq.app.port and re.fullmatch(r"[0-9A-Za-z]{8,128}", challenge):
+        # Shows the caller we hold the user's secret. The port is our own, never one the request names.
+        out["proof"] = instance.proof(rq.app.secret, rq.app.port, challenge)
     return out
 
 

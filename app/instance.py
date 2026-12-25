@@ -6,8 +6,9 @@
 * ``find_running()`` looks at the port file first, then at the whole port range.
 * The port on 127.0.0.1 is shared by every program and every Windows user on the PC, so "answers /api/health" is not
   enough. Compass keeps a random secret in the data folder (``compass.secret``); ``/api/health?challenge=N`` answers
-  ``HMAC(secret, N)`` and ``probe`` only accepts an answer that proves the secret. A program that cannot read the
-  user's data folder cannot pass for Compass.
+  ``HMAC(secret, "port:N")`` with the port it listens on, and ``probe`` only accepts that proof for the port it asked.
+  A program that cannot read the user's data folder cannot pass for Compass, not even by passing the question on to
+  the real one.
 * ``write_port`` / ``clear_port`` keep the port file (``compass.port`` in the data folder) honest.
 """
 
@@ -105,8 +106,8 @@ def ensure_secret(path: Path | None = None) -> bytes:
     return secret.encode("ascii")
 
 
-def proof(secret: bytes, challenge: str) -> str:
-    return hmac.new(secret, challenge.encode("utf-8"), hashlib.sha256).hexdigest()
+def proof(secret: bytes, port: int, challenge: str) -> str:
+    return hmac.new(secret, f"{port}:{challenge}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def probe(port: int, timeout: float = 0.8, secret: bytes | None = None) -> dict | None:
@@ -122,7 +123,7 @@ def probe(port: int, timeout: float = 0.8, secret: bytes | None = None) -> dict 
     except (urllib.error.URLError, OSError, ValueError):
         return None
     if (isinstance(body, dict) and body.get("app") == "compass"
-            and hmac.compare_digest(str(body.get("proof") or ""), proof(secret, challenge))):
+            and hmac.compare_digest(str(body.get("proof") or ""), proof(secret, port, challenge))):
         return body
     return None
 

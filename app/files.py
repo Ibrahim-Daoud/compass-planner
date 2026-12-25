@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from app import host
 SCAN_EXTENSIONS = (".html", ".pdf", ".docx", ".pptx", ".ppt", ".md")
 SCAN_DEPTH = 3
 SCAN_LIMIT = 200
-# Only these file types may be opened with the default handler (folders are fine, but see BUNDLE_EXTENSIONS).
+# Only these file types may be opened with the default handler (folders are fine, but on macOS see BUNDLE_EXTENSIONS).
 # An allowlist, so a new executable or script type can never slip through.
 OPEN_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".csv", ".txt", ".md", ".html",
@@ -20,7 +21,8 @@ OPEN_EXTENSIONS = {
 }
 
 
-# Folders that macOS treats as a program, installer or plug-in: ``open`` runs or installs them.
+# Folders that macOS treats as a program, installer or plug-in: ``open`` runs or installs them. Elsewhere they are
+# ordinary folders.
 BUNDLE_EXTENSIONS = {
     ".action", ".app", ".appex", ".bundle", ".colorpicker", ".component", ".driver", ".framework", ".kext",
     ".mailbundle", ".mdimporter", ".mpkg", ".osax", ".pkg", ".plugin", ".prefpane", ".qlgenerator", ".saver",
@@ -122,7 +124,10 @@ def open_path(path: str, roots: list[str]) -> str:
     if not os.path.exists(real):
         raise OpenError(404, "That file or folder does not exist")
     extension = os.path.splitext(real)[1].lower()
-    refused = extension in BUNDLE_EXTENSIONS if os.path.isdir(real) else extension not in OPEN_EXTENSIONS
+    if os.path.isdir(real):
+        refused = sys.platform == "darwin" and extension in BUNDLE_EXTENSIONS
+    else:
+        refused = extension not in OPEN_EXTENSIONS
     if refused:
         raise OpenError(403, "Only folders, documents, images and archives can be opened from here "
                              "(not programs or scripts)")

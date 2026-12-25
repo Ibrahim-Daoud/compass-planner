@@ -192,7 +192,8 @@ class CodeChecksTests(ModelCase):
         for text, said_category, want in (("dinner with the club team on saturday at eight pm", "personal", "club"),
                                           ("research meeting with doctor lee on sunday at ten", None, "research"),
                                           ("gym tomorrow from five to six", "academic", "personal"),
-                                          ("two hours of lab work tomorrow evening", "academic", "research")):
+                                          ("two hours of lab work tomorrow evening", "academic", "research"),
+                                          ("family company accounts tomorrow at five", "academic", "personal")):
             fields = {"op": "add_event", "title": "X", "date": "2026-10-17", "time": "19:00", "end_time": "20:00"}
             if said_category:
                 fields["category"] = said_category
@@ -200,12 +201,19 @@ class CodeChecksTests(ModelCase):
             self.assertEqual(out["items"][0]["fields"]["category"], want, text)
 
     def test_a_job_or_lab_block_is_a_work_event(self):
-        for text in ("job on saturday from two to six", "two hours of lab work tomorrow evening"):
+        for text in ("job on saturday from two to six", "two hours of lab work tomorrow evening",
+                     "my family's company on saturday from two to six", "the family business tomorrow at five"):
             out = self.say(text, self.acts({"op": "add_event", "title": "Block", "kind": "event", "date": "2026-10-17",
                                             "time": "14:00", "end_time": "18:00"}))
             self.assertEqual(out["items"][0]["fields"]["kind"], "work", text)
         out = self.say("dentist tomorrow at nine", self.acts({"op": "add_event", "title": "Dentist", "date": "2026-10-17", "time": "09:00"}))
         self.assertEqual(out["items"][0]["fields"].get("kind"), "event")
+
+    def test_family_in_a_subject_is_not_a_family_matter(self):
+        for text in ("finish family law reading", "add the font family task"):
+            out = self.say(text, self.acts({"op": "add_task", "title": "Reading", "category": "academic",
+                                            "date": "2026-10-17"}))
+            self.assertEqual(out["items"][0]["fields"]["category"], "academic", text)
 
     def test_a_named_course_keeps_the_model_category(self):
         out = self.say("research reading for chemistry tomorrow",

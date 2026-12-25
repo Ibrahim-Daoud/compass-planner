@@ -253,6 +253,13 @@ class DataOpsTests(unittest.TestCase):
             "another index": "DROP INDEX idx_tasks_planned; CREATE UNIQUE INDEX idx_tasks_planned ON tasks(category);",
             "an index is missing": "DROP INDEX idx_assessments_uid;",
         }
+        # A quote inside a comment or a quoted name must not hide the constraint that follows it.
+        hidden = {"block comments": "/*'*/ CHECK (0) /*'*/", "line comments": "-- '\n CHECK (0) -- '\n"}
+        for first, last in (('"', '"'), ("`", "`"), ("[", "]")):
+            hidden[f"names in {first}{last}"] = (f"CONSTRAINT {first}a'{last} CHECK (0)"
+                                                 f" CONSTRAINT {first}b'{last} NOT NULL")
+        for name, text in hidden.items():
+            cases[f"a check between {name}"] = self._rewrite("decisions", portfolio, f"{portfolio} {text}")
         for name, sql in cases.items():
             with self.subTest(name):
                 self.refused(self._hostile(sql))

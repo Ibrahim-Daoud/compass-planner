@@ -8,7 +8,7 @@ presses Set up in Settings > Moodle, Compass writes one registry key so Windows 
     HKEY_CURRENT_USER\\Software\\Classes\\moodlemobile
         (Default)       "URL:Moodle link (Compass)"
         URL Protocol    ""
-        shell\\open\\command\\(Default)   "<pythonw.exe>" "<Compass folder>\\tools\\moodle_link.py" "%1"
+        shell\\open\\command\\(Default)   "<pythonw.exe>" "<Compass folder>\\tools\\moodle_link.py" -- "%1"
 
 Per user, no admin rights. Nothing is written until the user asks; Remove deletes exactly these keys. A
 ``moodlemobile`` key that another app (such as the Moodle desktop app) owns is never changed or removed.
@@ -50,7 +50,7 @@ def pythonw() -> str:
 def command(script: Path = SCRIPT, extra: tuple[str, ...] = ()) -> str:
     if paths.frozen():                  # the installed app: Compass.exe does the job itself
         return f'"{sys.executable}" --moodle-link "%1"'
-    parts = [f'"{pythonw()}"', f'"{script}"', *extra, '"%1"']
+    parts = [f'"{pythonw()}"', f'"{script}"', *extra, "--", '"%1"']      # after "--" the link cannot be an option
     return " ".join(parts)
 
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer } from '../../web/js/todaykit.js';
+import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone } from '../../web/js/todaykit.js';
 
 test('today: reschedule-all summary counts moves, rethinks and failures', () => {
   let s = rescheduleSummary({ moved: 3, spread: 2 });
@@ -56,4 +56,13 @@ test('today: nextPrayer is the first prayer block not yet over', () => {
   assert.equal(nextPrayer(day, '2026-10-18T12:08').name, 'Asr');
   assert.equal(nextPrayer(day, '2026-10-18T16:00'), null);
   assert.equal(nextPrayer(undefined, '2026-10-18T09:00'), null);
+});
+
+test('today: a stored checklist of the wrong shape counts nothing as done', () => {
+  assert.equal(onboardingDone({ items: [{ key: 'courses', done: true }] }).get('courses'), true);
+  for (const stored of [{}, { items: 'courses' }, { items: { key: 'courses' } }, { items: 5 }]) {
+    assert.equal(onboardingDone(stored).get('courses'), undefined, JSON.stringify(stored));
+  }
+  const holes = onboardingDone({ items: [null, 7, { key: 'courses', done: 1 }] });
+  assert.equal(holes.get('courses'), true);
 });

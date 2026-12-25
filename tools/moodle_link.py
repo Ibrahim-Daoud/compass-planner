@@ -11,7 +11,9 @@ one-click connect in Settings > Moodle (``app/linkhandler.py`` writes that regis
 
 The link holds the Moodle key, so it is never printed, logged or written anywhere. Standard library only.
 
-    pythonw tools/moodle_link.py [--scheme moodlemobile] [--port N] [--result-file F] LINK
+    pythonw tools/moodle_link.py [--scheme moodlemobile] [--port N] [--result-file F] -- LINK
+
+Windows pastes the link into the registered command, so it comes after ``--``, where it cannot pass for an option.
 
 ``--port`` looks at that port only, and it must give the same proof.
 
