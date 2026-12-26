@@ -51,6 +51,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("release", needs(self.jobs["mac-notes"]))
         self.assertNotIn("test-mac", needs(self.jobs["release"]))        # a Mac failure never holds back Windows
 
+    def test_the_windows_installer_is_tried_before_it_is_published(self):
+        release = self.jobs["release"]
+        self.assertIn("run: ./packaging/win-smoke.ps1", release)
+        self.assertLess(release.index("./packaging/win-smoke.ps1"), release.index("gh release upload"))
+
 
 if __name__ == "__main__":
     unittest.main()

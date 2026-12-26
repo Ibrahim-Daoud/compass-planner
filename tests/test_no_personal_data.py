@@ -26,9 +26,9 @@ ROOT = Path(__file__).resolve().parent.parent
 LOCAL_DENYLIST = ROOT / "tests" / "personal_denylist.local"
 ALLOWED_FILES = {"LICENSE"}
 # The public GitHub repository address is public by definition, so it may appear in links, in the commit address and in
-# the Mac app ID, which is made from it.
+# the Mac app ID, which carries the owner and the app's name.
 _OWNER, _NAME = GITHUB_REPO.lower().split("/")
-ALLOWED_PHRASES = (f"{_OWNER}/{_NAME}", f"{_OWNER}@users.noreply.github.com", f"io.github.{_OWNER}.{_NAME}")
+ALLOWED_PHRASES = (f"{_OWNER}/{_NAME}", f"{_OWNER}@users.noreply.github.com", f"io.github.{_OWNER}.compass")
 WORD = re.compile(r"[a-z0-9]+")
 LONGEST_RUN = 5
 HASH = re.compile(r"[0-9a-f]{64}")

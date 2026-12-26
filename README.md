@@ -8,10 +8,13 @@ on your computer.
 
 ## Install
 
-1. Download `Compass-Setup-x.y.z.exe` from the [Releases page](https://github.com/Ibrahim-Daoud/compass/releases).
-2. Optional but recommended: check the download against the SHA-256 value on the release page. In PowerShell:
-   `Get-FileHash .\Compass-Setup-x.y.z.exe -Algorithm SHA256`
-3. Run it. Windows SmartScreen may warn that the app is from an unknown publisher, because the installer is not
+**Windows:** [download the latest release](https://github.com/Ibrahim-Daoud/compass-planner/releases/latest), then:
+
+1. Under **Assets** on that page, click `Compass-Setup-x.y.z.exe`. You do not need a GitHub account. The other files
+   there ("Source code") are not needed.
+2. Optional: check the download. In PowerShell, `Get-FileHash .\Compass-Setup-x.y.z.exe -Algorithm SHA256` should
+   print the value in the `.sha256` file next to it.
+3. Open the downloaded file. Windows SmartScreen may warn that the app is from an unknown publisher, because the installer is not
    signed. Choose **More info**, then **Run anyway**. The default install is per user and needs no administrator
    rights.
 4. Open **Compass** from the Start menu. It starts in the background and opens in your browser.

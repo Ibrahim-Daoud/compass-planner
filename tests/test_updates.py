@@ -24,7 +24,7 @@ class VersionTests(unittest.TestCase):
         self.assertTrue(updates.is_newer("2.0.0-beta", "1.0.0"))
 
     def test_the_repo_constant_is_the_real_repository(self):
-        self.assertEqual(GITHUB_REPO, "Ibrahim-Daoud/compass")
+        self.assertEqual(GITHUB_REPO, "Ibrahim-Daoud/compass-planner")
 
 
 class _Home:

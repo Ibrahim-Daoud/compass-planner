@@ -47,7 +47,8 @@ the next free port up to 8775 and records it in `compass.port`.
 3. `.github/workflows/release.yml` builds on `windows-latest` (it checks the tag matches `VERSION`), creates the
    GitHub release for the tag if needed and uploads the Setup exe and its `.sha256`. The tests run first (the Mac
    jobs wait for their own run on macOS), the token is read-only except in the publishing jobs, and checkouts do not
-   keep it on disk.
+   keep it on disk. The installer is installed, started and uninstalled on the runner (`packaging/win-smoke.ps1`)
+   before it is uploaded. Actions > Windows build does the same without releasing anything.
 
 Running copies check `https://api.github.com/repos/<GITHUB_REPO>/releases/latest` once a day, show a small
 dismissible "Compass X.Y.Z is available" note with a link to the release page, and never download or install

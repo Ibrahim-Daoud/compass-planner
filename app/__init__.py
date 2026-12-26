@@ -3,4 +3,4 @@
 VERSION = "1.0.0"
 
 # The GitHub repository the update check asks for new releases. The repository is created under this account.
-GITHUB_REPO = "Ibrahim-Daoud/compass"
+GITHUB_REPO = "Ibrahim-Daoud/compass-planner"
