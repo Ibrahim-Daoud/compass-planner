@@ -99,6 +99,19 @@ class ImportTests(unittest.TestCase):
         self.assertEqual([a["title"] for a in diff["auto"]["added"]], ["SW 612 Quiz 3"])
         self.assertEqual(diff["auto"]["held"][f"ics:{LAB7[0]}:add"], "unchecked")
 
+    def test_a_weekly_series_brings_its_deadlines_and_no_timetable(self):
+        head = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+        quiz = ("BEGIN:VEVENT\r\nUID:w@x\r\nSUMMARY:SW 612 Quiz\r\nDTSTART:20271019T070000Z\r\n"
+                "RRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n")                    # no end: the term's end stops it
+        lecture = ("BEGIN:VEVENT\r\nUID:l@x\r\nSUMMARY:SW 612 Tutorial\r\nDTSTART:20271019T070000Z\r\n"
+                   "DTEND:20271019T080000Z\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nEND:VEVENT\r\n")
+        before_events = self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        self.run_import(head + quiz + lecture + "END:VCALENDAR\r\n")
+        found = [(t[1], t[3]) for t in self.titles()]
+        self.assertEqual((len(found), found[:2], found[-1][0]),
+                         (9, [("2027-10-19T10:00", "w@x"), ("2027-10-26T10:00", "w@x#20271026")], "2027-12-14T10:00"))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0], before_events)
+
     def test_an_empty_calendar_changes_nothing(self):
         diff = self.run_import(ics())
         self.assertIsNone(diff["auto"])

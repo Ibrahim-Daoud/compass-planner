@@ -9,6 +9,10 @@ times. ``Z``, ``UTC`` and ``TZID`` times are converted to local time, a ``TZID``
 in the file's own ``VTIMEZONE``; one the file cannot answer is kept as written and counted.
 Times with no zone are local. Every importable VEVENT becomes an assessment keyed by its UID,
 so re-importing the same file changes nothing.
+
+A weekly series (``icsrepeat``) is expanded. A timed one with a length that is not a piece of work is a class: one
+weekly event in the app's calendar (one event a date when it is not every week). Any other is one assessment a date.
+Other repeats come in as their first date.
 """
 
 from __future__ import annotations
@@ -16,11 +20,12 @@ from __future__ import annotations
 import bisect
 import hashlib
 import re
+from collections import Counter
 from datetime import datetime, time, timedelta
 
-from app import engine, localtime
+from app import engine, icsrepeat, localtime
 from app import recurrence as rc
-from app.recurrence import fmt_dt, parse_date, parse_dt
+from app.recurrence import fmt_date, fmt_dt, parse_date, parse_dt
 
 UID_DOMAIN = "compass.local"
 PRODID = "-//Compass//Study Platform//EN"
@@ -349,36 +354,47 @@ def zone_offset(zones: dict, tzid: str, wall: datetime) -> timedelta | None:
     return offsets[index - 1] if index else before
 
 
+def _to_local(wall: datetime, tzid: str, zones: dict) -> tuple[datetime, bool]:
+    """``wall`` in the zone ``tzid`` ("" = already local) -> (local time, zone_unknown). Raises ValueError."""
+    local, unknown = wall, False
+    try:
+        if tzid.upper() in UTC_ZONES:
+            local = localtime.from_utc(wall)
+        elif tzid:
+            offset = zone_offset(zones, tzid, wall)
+            if offset is None:
+                unknown = True
+            else:
+                local = localtime.from_utc(wall - offset)
+    except OverflowError:
+        raise ValueError("date out of range") from None
+    return rc.check_year(local), unknown
+
+
+def _zone_of(value: str, params: dict) -> str:
+    return "UTC" if value.strip().endswith(("Z", "z")) else params.get("TZID", "")
+
+
 def _parse_time(value: str, params: dict, zones: dict | None = None):
     """-> (local naive datetime, is_date_only, zone_unknown). Raises ValueError. ``zones`` as ``zone_offset``;
     ``zone_unknown`` says the time named a zone that could not be worked out and was kept as written."""
     v = value.strip()
     if params.get("VALUE", "").upper() == "DATE" or (len(v) == 8 and v.isdigit()):
         return rc.check_year(datetime.strptime(v[:8], "%Y%m%d")), True, False
-    utc = v.endswith(("Z", "z"))
-    parsed = _naive(v)
-    tzid = params.get("TZID", "")
-    unknown = False
-    try:
-        if utc or tzid.upper() in UTC_ZONES:
-            parsed = localtime.from_utc(parsed)
-        elif tzid:
-            offset = zone_offset(zones or {}, tzid, parsed)
-            if offset is None:
-                unknown = True
-            else:
-                parsed = localtime.from_utc(parsed - offset)
-    except OverflowError:
-        raise ValueError("date out of range") from None
-    return rc.check_year(parsed), False, unknown
+    local, unknown = _to_local(_naive(v), _zone_of(v, params), zones or {})
+    return local, False, unknown
 
 
 def _finish_event(event: dict, zones: dict) -> None:
     """Read the times once every VTIMEZONE of the file is known (they may come after the events)."""
     start, end, duration = event.pop("_start"), event.pop("_end"), event.pop("_duration")
+    exdates, recurrence_id = event.pop("_exdates"), event.pop("_rid")
     if start is not None:
         try:
             event["start"], event["all_day"], event["zone_unknown"] = _parse_time(*start, zones)
+            # A series is counted in its own zone: the wall time as written, and the zone it was written in.
+            event["wall"], event["tzid"] = ((event["start"], "") if event["all_day"]
+                                            else (_naive(start[0]), _zone_of(*start)))
         except ValueError:
             event["start"] = None
     if end is not None:
@@ -388,10 +404,32 @@ def _finish_event(event: dict, zones: dict) -> None:
         except (ValueError, OverflowError):
             pass
     if event["end"] is None and event["start"] is not None and duration is not None:
-        event["end"] = event["start"] + duration
+        try:
+            event["end"] = event["start"] + duration
+        except OverflowError:
+            pass
+    for value, params in exdates:
+        try:
+            event["exdates"].append(_parse_time(value, params, zones)[:2])
+        except ValueError:
+            pass
+    if recurrence_id is not None:
+        try:
+            event["recurrence_id"] = _parse_time(*recurrence_id, zones)[:2]
+        except ValueError:
+            pass
+    event["zones"] = zones
 
 
 MAX_DESCRIPTION = 20_000          # characters of an imported description that are looked at (notes keep 500)
+MAX_EXDATES = 2_000               # left-out dates read from one event
+
+# A weekly series is bounded, so a hand-made file cannot make the import run for ever or fill the database.
+OPEN_WEEKS = 26                   # how far a series with no end goes when no end of term is set
+MAX_SERIES_DATES = 10_000         # dates walked for one series (past ones included), and for one file
+MAX_FILE_DATES = 50_000
+MAX_SERIES_ITEMS = 200            # dates one series, and all of one file, may bring in from today on
+MAX_FILE_ITEMS = 500             # each new assessment is also planned for, so this is what an import can take
 
 _DURATION = re.compile(r"^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
 
@@ -409,7 +447,10 @@ def _parse_duration(value: str) -> timedelta | None:
 def parse_ics(text: str) -> list[dict]:
     """Parse VEVENTs. Each result has uid, summary, description, location, categories
     (list), start, end (local naive datetimes; end may be None), all_day, cancelled, repeats,
-    instance and zone_unknown. ``start`` is None when DTSTART is missing or unreadable."""
+    instance and zone_unknown. ``start`` is None when DTSTART is missing or unreadable.
+
+    For series: rrule, rdate, exdates (``(local, date_only)``), recurrence_id (the same pair or None), ``range``
+    (the change is for that date and all later ones) and, with a start, wall / tzid / zones (the start as written)."""
     events: list[dict] = []
     current: dict | None = None
     alarm_depth = 0
@@ -427,7 +468,8 @@ def parse_ics(text: str) -> list[dict]:
                 current = {"uid": "", "summary": "", "description": "", "location": "",
                            "categories": [], "start": None, "end": None, "all_day": False,
                            "cancelled": False, "repeats": False, "instance": False, "zone_unknown": False,
-                           "_start": None, "_end": None, "_duration": None}
+                           "rrule": "", "rdate": False, "exdates": [], "recurrence_id": None, "range": False,
+                           "_start": None, "_end": None, "_duration": None, "_exdates": [], "_rid": None}
             elif current is not None and kind == "VALARM":
                 alarm_depth += 1
             elif current is None and kind == "VTIMEZONE":
@@ -477,10 +519,19 @@ def parse_ics(text: str) -> list[dict]:
             current["_end"] = (value, params)
         elif name == "STATUS":
             current["cancelled"] = value.strip().upper() == "CANCELLED"
-        elif name in ("RRULE", "RDATE"):
+        elif name == "RRULE":
             current["repeats"] = True
+            current["rrule"] = "several" if current["rrule"] else value.strip()      # two rules: not followed
+        elif name in ("RDATE", "EXRULE"):
+            current["repeats"] = current["repeats"] or name == "RDATE"
+            current["rdate"] = True
+        elif name == "EXDATE":
+            room = MAX_EXDATES - len(current["_exdates"])
+            current["_exdates"] += [(v, params) for v in value.split(",", room)[:room]]
         elif name == "RECURRENCE-ID":
             current["instance"] = True
+            current["_rid"] = (value, params)
+            current["range"] = params.get("RANGE", "").upper() == "THISANDFUTURE"
         elif name == "DURATION":
             current["_duration"] = _parse_duration(value)
     for event in events:
@@ -584,94 +635,345 @@ def _strip_html(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^<>]+>", " ", text)).strip()      # [^<>]: [^>] is quadratic on "<<<<"
 
 
+def _follow_calendar(existing: dict, title: str, due: str) -> tuple[dict, dict]:
+    """``(marks, changes)`` for an assessment that is already here. A field is updated only when the calendar's value
+    differs from the one seen at the last import: a title or due date the user edited by hand is left alone. The
+    "last seen" markers always follow the calendar."""
+    marks, changes = {}, {}
+    if existing.get("import_title") != title:
+        marks["import_title"] = title
+        if existing.get("title") != title:
+            changes["title"] = title
+    if existing.get("import_due") != due:
+        marks["import_due"] = due
+        if existing.get("due") != due:
+            changes["due"] = due
+    return marks, changes
+
+
+def _take_existing(plan: dict, existing: dict, title: str, due: str) -> None:
+    marks, changes = _follow_calendar(existing, title, due)
+    if marks:
+        plan["remembered"].append((existing["id"], marks))
+    if changes:
+        plan["updates"].append((existing["id"], changes))
+    else:
+        plan["skipped"] += 1
+
+
+def _assessment(ev: dict, course: dict, uid: str, title: str, due: str) -> dict:
+    return {"course_id": course["id"], "type": guess_type(title), "title": title, "due": due, "uid": uid,
+            "notes": _strip_html(ev["description"])[:500]}
+
+
+_LAB = re.compile(r"\b(lab|laboratory)\b", re.IGNORECASE)
+
+
+def _is_class(ev: dict) -> bool:
+    """A timed event of up to a day that does not read as work to hand in or sit: a lecture, a tutorial."""
+    if ev["all_day"] or ev["end"] is None or not timedelta(0) < ev["end"] - ev["start"] <= timedelta(days=1):
+        return False
+    title = clean_title(ev["summary"])
+    lab_session = bool(_LAB.search(title)) and "report" not in title.lower()   # "lab" alone reads as a report
+    return (lab_session or guess_type(title) == "other") and not _SUFFIX.search(ev["summary"].strip())
+
+
+def _occurrences(master: dict, rule: dict, instances: list[dict], horizon, budget: dict):
+    """``(dates, instances that fit no date, cut)`` of a weekly series. A date is ``{wall, local, gone, moved}``:
+    ``gone`` is one left out or cancelled, ``moved`` the changed instance that stands for it. ``horizon`` ends a series
+    with no end of its own."""
+    zones, tzid = master["zones"], master["tzid"]
+
+    def local_of(wall):
+        return wall if master["all_day"] else _to_local(wall, tzid, zones)[0]
+
+    until, until_day, until_time = rule["until"], None, None
+    if until:
+        until_day = datetime.strptime(until[:8], "%Y%m%d").date()
+        if "T" in until and not master["all_day"] and not master["zone_unknown"]:
+            try:
+                until_time = _to_local(_naive(until), "UTC" if until.endswith("Z") else tzid, zones)[0]
+                until_day = None
+            except ValueError:
+                pass                      # a date the calendar cannot hold: its day is enough
+    ex_times = {value for value, date_only in master["exdates"] if not date_only}
+    ex_days = {value.date() for value, date_only in master["exdates"] if date_only}
+    by_time, by_day, loose = {}, {}, []
+    for inst in instances:
+        if inst["recurrence_id"] is None or inst["range"]:
+            loose.append(inst)
+        else:
+            value, date_only = inst["recurrence_id"]
+            (by_day if date_only else by_time)[value.date() if date_only else value] = inst
+
+    found, cut = [], False
+    for wall in icsrepeat.dates(rule, master["wall"]):
+        if until_day is not None and wall.date() > until_day:
+            break
+        try:
+            local = local_of(wall)
+        except ValueError:
+            break
+        if until_time is not None and local > until_time:
+            break
+        if found:
+            if horizon is not None and local.date() > horizon:
+                break
+            if len(found) >= MAX_SERIES_DATES or budget["dates"] <= 0:
+                cut = True
+                break
+        budget["dates"] -= 1
+        inst = by_time.pop(local, None) or by_day.pop(wall.date(), None)
+        if inst is None:
+            gone, moved = local in ex_times or wall.date() in ex_days, None
+        else:
+            gone, moved = inst["cancelled"], inst if not inst["cancelled"] and inst["start"] else None
+        found.append({"wall": wall, "local": local, "gone": gone, "moved": moved})
+    return found, [*loose, *by_time.values(), *by_day.values()], cut
+
+
+def _class_fields(ev: dict, course: dict, start: datetime, end: datetime, **repeat) -> dict:
+    kind = course.get("kind") or "lecture"
+    if kind in engine.STUDY_KINDS and _LAB.search(ev["summary"]):
+        kind = "lab"
+    return {"title": (clean_title(ev["summary"]) or "Untitled")[:500], "course_id": course["id"],
+            "kind": kind if kind in engine.STUDY_KINDS + engine.TEACHING_KINDS else "work",
+            "start": fmt_dt(start), "end": fmt_dt(end), "location": ev["location"][:500],
+            "notes": _strip_html(ev["description"])[:500], "confirmed": 1, **repeat}
+
+
+def _weekly_class(ev: dict, course: dict, rule: dict, found: list[dict]) -> tuple[dict, dict]:
+    """``(event fields, {date: (action, new_start, new_end)})`` of a class that meets every week. The event has one
+    time of day, the commonest one here; a date the file's zone puts at another time (daylight saving) is a one-day
+    move, like a changed instance."""
+    length = ev["end"] - ev["start"]
+    usual = Counter(d["local"].time() for d in found).most_common(1)[0][0]
+    first = next(d for d in found if d["local"].time() == usual)
+    shift = first["local"].date() - first["wall"].date()         # the file's zone may put it on another day here
+    slots = [d["wall"].date() + shift for d in found]
+    days = sorted({rc.dow(first["wall"] + timedelta(days=day - first["wall"].weekday()) + shift) for day in rule["days"]})
+    exceptions = {}
+    for slot, d in zip(slots, found):
+        planned = (datetime.combine(slot, usual), datetime.combine(slot, usual) + length)
+        if d["gone"]:
+            exceptions[fmt_date(slot)] = ("skip", None, None)
+            continue
+        moved = d["moved"]
+        new_start = moved["start"] if moved else d["local"]
+        new_end = moved["end"] if moved and moved["end"] and moved["end"] >= new_start else new_start + length
+        if (new_start, new_end) != planned:
+            exceptions[fmt_date(slot)] = ("move", fmt_dt(new_start), fmt_dt(new_end))
+    start = datetime.combine(slots[0], usual)
+    fields = _class_fields(ev, course, start, start + length, recurrence="weekly",
+                           days_of_week=days,
+                           repeat_until=fmt_date(slots[-1]) if rule["count"] or rule["until"] else None)
+    return fields, exceptions
+
+
+def _plan_series(plan: dict, ev: dict, uid: str, rule: dict, instances: list[dict], course: dict | None, ctx: dict):
+    """Add one weekly series to ``plan``. The first date keeps the file's UID (what an earlier version imported); a
+    later one is ``<uid>#<its original date>``, so it stays the same when other dates are changed."""
+    open_ended = rule["count"] is None and not rule["until"]
+    is_class = _is_class(ev)
+    horizon = None
+    if open_ended:
+        first_day = ev["start"].date()
+        term_end = ctx["term_end"]
+        horizon = (term_end if term_end and term_end >= first_day     # a term that ended before this began says nothing
+                   else max((ctx["now"] + timedelta(weeks=OPEN_WEEKS)).date(), first_day))
+    reach = horizon
+    if open_ended and is_class:           # a changed date written in the file counts, however far ahead it is
+        named = [i["recurrence_id"][0].date() for i in instances if i["recurrence_id"]]
+        reach = max([horizon, *named, *(value.date() for value, _ in ev["exdates"])])
+    found, loose, cut = _occurrences(ev, rule, instances, reach, ctx["budget"])
+    plan["changed_instances"] += sum(not inst["cancelled"] for inst in loose)
+    if not found:
+        return
+    existing_by_uid, classes = ctx["existing"], ctx["classes"]
+    keys = [uid] + [f"{uid}#{d['wall']:%Y%m%d}" for d in found[1:]]
+    is_class = is_class or any(k in classes for k in keys)
+
+    if is_class and rule["interval"] == 1:
+        if uid in classes:                # already in the timetable: what the user did with it since stays
+            plan["classes_kept"] += 1
+            plan["skipped"] += 1
+            ctx["budget"]["items"] -= 1      # or a second import would bring in what the limit held back
+        elif cut or ctx["budget"]["items"] <= 0:
+            plan["capped"] += 1
+        elif all(d["gone"] for d in found):
+            return
+        elif course is None:
+            plan["unmatched"].append({"uid": uid, "summary": ev["summary"], "due": fmt_dt(ev["start"])})
+        else:
+            fields, exceptions = _weekly_class(ev, course, rule, found)
+            if max(fields["end"], fields["repeat_until"] or "")[:4] <= str(rc.MAX_YEAR):
+                ctx["budget"]["items"] -= 1
+                plan["classes"].append({"uid": uid, "fields": fields, "exceptions": exceptions})
+                plan["old_single"] += uid in existing_by_uid
+                plan["unknown_zone"] += ev["zone_unknown"]
+        return
+
+    if course is None:                    # dates of it imported earlier say which course it went to
+        sibling = next((existing_by_uid[k].get("course_id") for k in keys if k in existing_by_uid), None)
+        course = next((c for c in ctx["courses"] if c["id"] == sibling), None)
+    taken, added, unmatched = 0, 0, False
+    for key, d in zip(keys, found):
+        here = classes if is_class else existing_by_uid
+        if d["gone"]:
+            plan["cancelled_kept"] += key in here
+            continue
+        if key != uid and key in ctx["seen"]:
+            plan["skipped"] += 1
+            continue
+        ctx["seen"].add(key)
+        source = d["moved"] or ev
+        start = d["moved"]["start"] if d["moved"] else d["local"]
+        title = clean_title(source["summary"]) or clean_title(ev["summary"]) or "Untitled"
+        due = datetime.combine(start.date(), time(23, 59)) if source["all_day"] else start
+        existing = None if is_class else existing_by_uid.get(key)
+        past = due < ctx["now"]
+        new = existing is None and key not in classes
+        if new and past and not is_class:
+            plan["past_repeats"] += 1
+            plan["skipped"] += 1
+            continue
+        if new and course is None:
+            if not unmatched:
+                plan["unmatched"].append({"uid": uid, "summary": ev["summary"], "due": fmt_dt(due)})
+                unmatched = True
+            continue
+        if is_class or not past:      # a class's past dates are part of the timetable; counted whether new or not
+            if taken >= MAX_SERIES_ITEMS or ctx["budget"]["items"] <= 0:
+                cut = True
+                break
+            taken += 1
+            ctx["budget"]["items"] -= 1
+        if existing is not None:
+            _take_existing(plan, existing, title, fmt_dt(due))
+        elif key in classes:
+            plan["classes_kept"] += 1
+            plan["skipped"] += 1
+            continue
+        elif is_class:
+            length = ev["end"] - ev["start"]
+            end = source["end"] if source["end"] and source["end"] >= start else start + length
+            if end.year > rc.MAX_YEAR:
+                continue
+            fields = _class_fields(source, course, start, end, recurrence="none", days_of_week=None, repeat_until=None)
+            plan["classes"].append({"uid": key, "fields": fields, "exceptions": {}})
+            plan["old_single"] += key in existing_by_uid
+            added += 1
+        else:
+            plan["creates"].append(_assessment(source, course, key, title, fmt_dt(due)))
+            added += 1
+        plan["unknown_zone"] += ev["zone_unknown"]
+    if open_ended and added:
+        plan["open_until"] = max(plan["open_until"], fmt_date(horizon))
+    plan["capped"] += cut
+
+
 def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
-                default_course_id: int | None = None) -> dict:
-    """Decide what to do with parsed events (pure; the API applies the result).
+                default_course_id: int | None = None, *, now: datetime | None = None, term_end: str = "",
+                existing_classes=frozenset()) -> dict:
+    """Decide what to do with parsed events (pure; the API applies the result). ``term_end`` is the setting of that
+    name, ``existing_classes`` the ``source_uid`` of every calendar event an earlier import made.
 
     Returns ``{creates: [assessment dicts], updates: [(assessment_id, fields)],
     remembered: [(assessment_id, {import_title?, import_due?})], skipped: int,
-    unmatched: [{uid, summary, due}], own: int, cancelled: int, repeating: int, changed_instances: int, unknown_zone: int}``.
+    unmatched: [{uid, summary, due}], own: int, cancelled: int, repeating: int, changed_instances: int,
+    unknown_zone: int, classes: [{uid, fields, exceptions}], classes_kept: int, past_repeats: int,
+    cancelled_kept: int, old_single: int, capped: int, open_until: str}``.
     ``own`` (a Compass export) and ``cancelled`` (``STATUS:CANCELLED``) count some of the skipped items.
-    ``repeating`` counts the series that came in as one date, ``changed_instances`` their changed dates left out.
-    ``unknown_zone`` counts the items taken in with a time that could not be converted. ``remembered`` are the new "last imported" markers. Events that are Compass's own
-    export, "opens" markers, have no start, or are already up to date are skipped.
+    ``repeating`` counts the series that came in as one date, ``changed_instances`` changed dates left out.
+    ``unknown_zone`` counts the items taken in with a time that could not be converted. ``remembered`` are the new
+    "last imported" markers. Events that are Compass's own export, "opens" markers, have no start, or are already up
+    to date are skipped.
+
+    For weekly series: ``classes`` are events to add (``exceptions`` = ``{date: (skip|move, new_start, new_end)}``),
+    ``classes_kept`` ones already there and left as they are, ``old_single`` new ones that an earlier version also
+    imported as one assessment (left alone). ``past_repeats`` counts past dates not brought in, ``cancelled_kept``
+    dates the calendar no longer has that are still here, ``capped`` series cut short, and ``open_until`` is where
+    series with no end stopped ("" when none was turned into dates).
     """
-    creates, updates, unmatched, remembered = [], [], [], []
-    skipped = own = cancelled = 0
+    plan = {"creates": [], "updates": [], "skipped": 0, "unmatched": [], "remembered": [], "own": 0, "cancelled": 0,
+            "repeating": 0, "changed_instances": 0, "unknown_zone": 0, "classes": [], "classes_kept": 0,
+            "past_repeats": 0, "cancelled_kept": 0, "old_single": 0, "capped": 0, "open_until": ""}
     seen: set[str] = set()
     came_in: set[str] = set()                 # UIDs that are (or already were) an assessment
     repeating: set[str] = set()
-    changed_instances = unknown_zone = 0
+    expanded: set[str] = set()                # weekly series: their changed instances are dealt with there
     default_course = next((c for c in courses if c["id"] == default_course_id), None)
+    instances: dict[str, list] = {}
+    for ev in events:
+        if ev["instance"] and ev.get("uid"):
+            instances.setdefault(ev["uid"], []).append(ev)
+    try:
+        term_day = parse_date(term_end) if term_end else None
+    except ValueError:
+        term_day = None
+    ctx = {"now": now or localtime.now(), "term_end": term_day, "existing": existing_by_uid,
+           "classes": existing_classes, "courses": courses, "seen": seen,
+           "budget": {"dates": MAX_FILE_DATES, "items": MAX_FILE_ITEMS}}
 
-    # A repeating event is not expanded: the first date of the series stands for it, wherever the file lists the
-    # changed instances (RECURRENCE-ID), so those are looked at last.
+    # A series that is not expanded is stood for by its first date, wherever the file lists the changed instances
+    # (RECURRENCE-ID), so those are looked at last.
     for ev in sorted(events, key=lambda e: e["instance"]):
+        if ev["instance"] and ev.get("uid") in expanded:
+            continue
         if ev.get("start") is None:
-            skipped += 1
+            plan["skipped"] += 1
             continue
         uid = ev.get("uid") or _synthetic_uid(ev)
         if uid.endswith("@" + UID_DOMAIN):
-            skipped, own = skipped + 1, own + 1
+            plan["skipped"] += 1
+            plan["own"] += 1
             continue
         if uid in seen:
-            skipped += 1
+            plan["skipped"] += 1
             if ev["instance"] and uid in came_in:
                 repeating.add(uid)
-                changed_instances += 1
+                plan["changed_instances"] += 1
             continue
         if ev["cancelled"]:                 # nothing to add, and nothing already here is removed
-            skipped, cancelled = skipped + 1, cancelled + 1
+            plan["skipped"] += 1
+            plan["cancelled"] += 1
             if not ev["instance"]:          # the whole event or series: its changed dates go with it
                 seen.add(uid)
             continue
         if is_opening_event(ev["summary"]):
-            skipped += 1
+            plan["skipped"] += 1
             continue
         seen.add(uid)
         title = clean_title(ev["summary"]) or "Untitled"
         due_dt = datetime.combine(ev["start"].date(), time(23, 59)) if ev["all_day"] else ev["start"]
         due = fmt_dt(due_dt)
+        course = match_course([" ".join(ev["categories"]), ev["summary"], ev["description"]],
+                              courses, crn_field=" ".join(ev["categories"])) or default_course
+
+        rule = None
+        if ev["rrule"] and not ev["instance"] and not ev["rdate"]:
+            rule = icsrepeat.parse_weekly(ev["rrule"], ev["wall"])
+        if rule is not None:
+            expanded.add(uid)
+            _plan_series(plan, ev, uid, rule, instances.get(uid, []), course, ctx)
+            continue
 
         existing = existing_by_uid.get(uid)
         if existing is not None:
             came_in.add(uid)
-            unknown_zone += ev["zone_unknown"]
+            plan["unknown_zone"] += ev["zone_unknown"]
             if ev["repeats"]:
                 repeating.add(uid)
-            # A field is updated only when the calendar's value differs from the one seen at
-            # the last import: a title or due date the user edited by hand is left alone.
-            # The "last seen" markers always follow the calendar.
-            changes, marks = {}, {}
-            if existing.get("import_title") != title:
-                marks["import_title"] = title
-                if existing.get("title") != title:
-                    changes["title"] = title
-            if existing.get("import_due") != due:
-                marks["import_due"] = due
-                if existing.get("due") != due:
-                    changes["due"] = due
-            if marks:
-                remembered.append((existing["id"], marks))
-            if changes:
-                updates.append((existing["id"], changes))
-            else:
-                skipped += 1
+            _take_existing(plan, existing, title, due)
             continue
 
-        course = match_course([" ".join(ev["categories"]), ev["summary"], ev["description"]],
-                              courses, crn_field=" ".join(ev["categories"])) or default_course
         if course is None:
-            unmatched.append({"uid": uid, "summary": ev["summary"], "due": due})
+            plan["unmatched"].append({"uid": uid, "summary": ev["summary"], "due": due})
             continue
         came_in.add(uid)
-        unknown_zone += ev["zone_unknown"]
+        plan["unknown_zone"] += ev["zone_unknown"]
         if ev["repeats"]:
             repeating.add(uid)
-        notes = _strip_html(ev["description"])[:500]
-        creates.append({"course_id": course["id"], "type": guess_type(title), "title": title,
-                        "due": due, "uid": uid, "notes": notes})
-    return {"creates": creates, "updates": updates, "skipped": skipped, "unmatched": unmatched,
-            "remembered": remembered, "own": own, "cancelled": cancelled,
-            "repeating": len(repeating), "changed_instances": changed_instances,
-            "unknown_zone": unknown_zone}
+        plan["creates"].append(_assessment(ev, course, uid, title, due))
+    plan["repeating"] = len(repeating)
+    return plan

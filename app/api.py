@@ -829,6 +829,17 @@ def h_export_ics(rq):
                     {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
+def _add_imported_class(rq, item: dict) -> None:
+    """One calendar event from an import, with the days its series leaves out or moves."""
+    row = db.insert_row(rq.conn, "events", item["fields"], rq.now)
+    rq.conn.execute("UPDATE events SET source_uid = ? WHERE id = ?", (item["uid"], row["id"]))
+    stamp = fmt_dt(rq.now)
+    rq.conn.executemany(
+        "INSERT INTO event_exceptions (event_id, date, action, new_start, new_end, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(row["id"], day, *change, stamp, stamp) for day, change in item["exceptions"].items()])
+
+
 def _remember_import(rq, assessment_id: int, title=None, due=None) -> None:
     """Record the title/due last seen in an import (server-owned columns)."""
     if title is not None:
@@ -850,7 +861,9 @@ def h_import_ics(rq):
         db.require_row(rq.conn, "courses", default_course)
     courses = db.select_rows(rq.conn, "courses")
     existing = {a["uid"]: a for a in db.select_rows(rq.conn, "assessments") if a["uid"]}
-    plan = icsio.plan_import(icsio.parse_ics(text), courses, existing, default_course)
+    plan = icsio.plan_import(icsio.parse_ics(text), courses, existing, default_course, now=rq.now,
+                             term_end=db.get_settings(rq.conn)["term_end"],
+                             existing_classes=db.imported_class_uids(rq.conn))
     past = 0
     for fields in plan["creates"]:
         over = engine.exam_end(fields) < rq.now
@@ -863,10 +876,12 @@ def h_import_ics(rq):
         db.update_row(rq.conn, "assessments", assessment_id, fields, rq.now)
     for assessment_id, marks in plan["remembered"]:
         _remember_import(rq, assessment_id, title=marks.get("import_title"), due=marks.get("import_due"))
-    return {"created": len(plan["creates"]), "updated": len(plan["updates"]),
-            "skipped": plan["skipped"], "unmatched": plan["unmatched"],
-            "own": plan["own"], "cancelled": plan["cancelled"], "repeating": plan["repeating"],
-            "changed_instances": plan["changed_instances"], "unknown_zone": plan["unknown_zone"], "past": past}
+    for item in plan["classes"]:
+        _add_imported_class(rq, item)
+    counted = ("skipped", "unmatched", "own", "cancelled", "repeating", "changed_instances", "unknown_zone",
+               "classes_kept", "past_repeats", "cancelled_kept", "old_single", "capped", "open_until")
+    return {"created": len(plan["creates"]) + len(plan["classes"]), "updated": len(plan["updates"]),
+            "classes": len(plan["classes"]), "past": past, **{name: plan[name] for name in counted}}
 
 
 # --------------------------------------------------------------------------

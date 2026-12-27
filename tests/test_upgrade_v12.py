@@ -26,12 +26,12 @@ def load(path, version):
 
 
 def dump(conn):
-    """Every row of every table, without the column version 14 adds or the (empty) table version 15 adds."""
+    """Every row of every table, without the columns versions 14 and 15 add or the (empty) table 15 adds."""
     names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' "
                                         "AND name <> 'export_keys' ORDER BY name")]
     out = {}
     for name in names:
-        rows = [{k: r[k] for k in r.keys() if (name, k) != ("courses", "term")}
+        rows = [{k: r[k] for k in r.keys() if (name, k) not in (("courses", "term"), ("events", "source_uid"))}
                 for r in conn.execute(f"SELECT * FROM {name}")]
         out[name] = sorted(rows, key=lambda r: json.dumps(r, sort_keys=True))
     return out
@@ -73,6 +73,19 @@ class UpgradeTests(unittest.TestCase):
         db.migrate(conn)
         db._migration_14(conn)
         self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(courses)")].count("term"), 1)
+
+    def test_events_gain_an_empty_source_uid_once(self):
+        path = self.folder / "v14.db"
+        load(path, 13)
+        conn = self.open(path)
+        conn.execute("INSERT INTO events (title, category, kind, start, end, all_day, recurrence, location, notes, "
+                     "confirmed, required, created_at, updated_at) VALUES ('e', '', 'event', '2026-10-20T10:00', "
+                     "'2026-10-20T11:00', 0, 'none', '', '', 1, 0, '2026-10-01T08:00', '2026-10-01T08:00')")
+        conn.commit()
+        db.migrate(conn)
+        db._migration_15(conn)
+        self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(events)")].count("source_uid"), 1)
+        self.assertEqual({r[0] for r in conn.execute("SELECT source_uid FROM events")}, {None})
 
     def test_a_version_12_backup_restores(self):
         backup = self.folder / "old.db"

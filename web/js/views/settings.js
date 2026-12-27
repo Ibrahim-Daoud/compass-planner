@@ -12,7 +12,7 @@ import {
 import * as D from '../dates.js';
 import { getTheme, setTheme } from '../app.js';
 import { notificationState, enableNotifications, testReminder } from '../reminders.js';
-import { importHeadline, importNotes } from '../icskit.js';
+import { importAdded, importHeadline, importNotes } from '../icskit.js';
 import * as M from '../moodlekit.js';
 import * as A from '../alertskit.js';
 import * as I from '../inboundkit.js';
@@ -1028,11 +1028,12 @@ export async function render(root, ctx) {
       if (courseSel.value) body.course_id = Number(courseSel.value);
       const res = await api.post('import/ics', body);
       store.emit('assessments');
+      if (res.classes) store.emit('events');
       const unmatched = res.unmatched || [];
       mount(result, h('div.callout.callout-accent', icon('check'),
         h('div.stack-sm.grow',
           h('span.strong', importHeadline(res)),
-          ...importNotes(res).map((note) => h('span.small', note)),
+          ...[...importAdded(res), ...importNotes(res)].map((note) => h('span.small', note)),
           unmatched.length ? h('div.stack-xs',
             h('span.small', `${plural(unmatched.length, 'item')} could not be matched to a ${container}. Pick a default ${container} above and import again, or add them in Triage.`),
             h('ul.small.muted', unmatched.slice(0, 8).map((u) => h('li', typeof u === 'string' ? u : (u.summary || u.title || JSON.stringify(u)))))) : null,

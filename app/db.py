@@ -260,6 +260,9 @@ _table(Table("events", (
     _text("notes"),
     _B("confirmed", default=1),
     _B("required"),
+    # The UID (or ``UID#date``) of the calendar series an .ics import made this from, so importing the file again
+    # does not add it twice. Server-owned.
+    _T("source_uid", null=True, default=None, readonly=True),
 ), order="start, id", indexes=("CREATE INDEX idx_events_start ON events(start)",),
     pre_create=_pre_create_event, finalize=_finalize_event))
 
@@ -700,9 +703,14 @@ EXPORT_KINDS = (("event", "events"), ("assessment", "assessments"), ("task", "ta
 def _migration_15(conn: sqlite3.Connection) -> None:
     """``export_keys``: the random name a record goes by in a calendar export. Row numbers are given out again after a
     delete and are the same on every computer, so they cannot be it. No row is changed. Not in ``TABLES``, so older
-    backups still pass the check before they are upgraded; no trigger, because a Compass file holds no code."""
+    backups still pass the check before they are upgraded; no trigger, because a Compass file holds no code.
+
+    Also ``events.source_uid`` (see its column), conditional like migrations 8, 9 and 12."""
     conn.execute("CREATE TABLE IF NOT EXISTS export_keys (kind TEXT NOT NULL, row_id INTEGER NOT NULL, "
                  "key TEXT NOT NULL, PRIMARY KEY (kind, row_id))")
+    have = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+    if "source_uid" not in have:
+        conn.execute("ALTER TABLE events ADD COLUMN source_uid TEXT")
 
 
 def _new_record(conn: sqlite3.Connection, table_name: str, row_id) -> None:
@@ -1877,6 +1885,11 @@ def event_exceptions(conn: sqlite3.Connection, event_ids=None) -> dict:
     for r in conn.execute(sql + " ORDER BY event_id, date", params):
         out.setdefault(r["event_id"], {})[r["date"]] = dict(r)
     return out
+
+
+def imported_class_uids(conn: sqlite3.Connection) -> set[str]:
+    """``events.source_uid`` of every calendar event an .ics import made."""
+    return {r[0] for r in conn.execute("SELECT source_uid FROM events WHERE source_uid IS NOT NULL")}
 
 
 def with_exceptions(conn: sqlite3.Connection, events):

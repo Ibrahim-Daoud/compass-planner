@@ -296,6 +296,7 @@ export async function render(root, ctx) {
           if (file) {
             const res = await api.post('import/ics', { text: await file.text() });
             store.emit('assessments');
+            if (res.classes) store.emit('events');
             const { text, tone } = wizardImportMessage(res);
             toast(text, { tone, timeout: tone === 'success' ? undefined : 0 });      // a warning stays until closed
           }

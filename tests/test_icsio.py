@@ -536,7 +536,7 @@ class TimeZoneTests(unittest.TestCase):
 
 class RepeatingEventTests(unittest.TestCase):
     MASTER = ("UID:r@x\r\nSUMMARY:ICSX 100 Tutorial\r\nDTSTART:20270104T090000\r\n"
-              "RRULE:FREQ=WEEKLY;COUNT=14")
+              "RRULE:FREQ=MONTHLY;COUNT=14")
     MOVED = "UID:r@x\r\nRECURRENCE-ID:20270111T090000\r\nSUMMARY:ICSX 100 Tutorial\r\nDTSTART:20270112T090000"
 
     def test_a_series_comes_in_as_one_date_and_is_counted(self):
@@ -571,6 +571,310 @@ class RepeatingEventTests(unittest.TestCase):
     def test_a_series_that_matches_no_course_is_listed_once_and_not_counted(self):
         out = plan(vevents(self.MASTER.replace("ICSX 100 ", ""), self.MOVED.replace("ICSX 100 ", "")))
         self.assertEqual((len(out["unmatched"]), out["repeating"], out["changed_instances"]), (1, 0, 0))
+
+
+def series(uid="r@x", summary="ICSX 100 Tutorial", start="20270104T090000", rule="FREQ=WEEKLY;COUNT=4",
+           end="20270104T100000", extra=""):
+    """One weekly VEVENT. 4 January 2027 is a Monday; ``end=""`` makes it a deadline rather than a class."""
+    lines = [f"UID:{uid}", f"SUMMARY:{summary}", f"DTSTART:{start}", f"DTEND:{end}" if end else "",
+             f"RRULE:{rule}" if rule else "", extra]
+    return CRLF.join(x for x in lines if x)
+
+
+def instance(recurrence_id, start, uid="r@x", summary="ICSX 100 Tutorial", end="", extra=""):
+    lines = [f"UID:{uid}", f"RECURRENCE-ID:{recurrence_id}", f"SUMMARY:{summary}", f"DTSTART:{start}",
+             f"DTEND:{end}" if end else "", extra]
+    return CRLF.join(x for x in lines if x)
+
+
+def quiz(**kw):
+    return series(**{"uid": "q@x", "summary": "ICSX 100 Quiz", "end": "", **kw})
+
+
+def run(text, existing=None, *, kind="lecture", now=datetime(2027, 1, 1), term_end="", classes=(), courses=None):
+    courses = [mk_course(1, "ICSX 100", kind=kind)] if courses is None else courses
+    return icsio.plan_import(icsio.parse_ics(text), courses, existing or {}, now=now, term_end=term_end,
+                             existing_classes=set(classes))
+
+
+def dues(out):
+    return [c["due"] for c in out["creates"]]
+
+
+def row(rid, uid, due, title="ICSX 100 Quiz"):
+    return {uid: {"id": rid, "course_id": 1, "title": title, "due": due, "import_title": title, "import_due": due}}
+
+
+class WeeklyClassTests(unittest.TestCase):
+    """A timed series with a length that is not a piece of work becomes one weekly event."""
+
+    def one(self, text, **kw):
+        out = run(text, **kw)
+        self.assertEqual((out["creates"], out["repeating"], len(out["classes"])), ([], 0, 1))
+        return out["classes"][0]
+
+    def test_one_weekly_event_for_the_course(self):
+        found = self.one(vevents(series(rule="FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6", extra="LOCATION:Room B-204")))
+        self.assertEqual(found["uid"], "r@x")
+        fields = found["fields"]
+        self.assertEqual((fields["title"], fields["course_id"], fields["kind"], fields["location"]),
+                         ("ICSX 100 Tutorial", 1, "lecture", "Room B-204"))
+        self.assertEqual((fields["start"], fields["end"], fields["recurrence"], fields["days_of_week"],
+                          fields["repeat_until"]),
+                         ("2027-01-04T09:00", "2027-01-04T10:00", "weekly", [1, 3], "2027-01-20"))
+        self.assertEqual(found["exceptions"], {})
+
+    def test_until_and_a_series_with_no_end(self):
+        found = self.one(vevents(series(rule="FREQ=WEEKLY;UNTIL=20270118T090000")))
+        self.assertEqual(found["fields"]["repeat_until"], "2027-01-18")
+        found = self.one(vevents(series(rule="FREQ=WEEKLY;UNTIL=20270117")))
+        self.assertEqual(found["fields"]["repeat_until"], "2027-01-11")
+        out = run(vevents(series(rule="FREQ=WEEKLY")), term_end="2027-05-06")
+        self.assertIsNone(out["classes"][0]["fields"]["repeat_until"])      # the app repeats it to the end of term
+        self.assertEqual((out["capped"], out["open_until"]), (0, ""))
+
+    def test_a_class_that_starts_beyond_the_horizon_keeps_all_its_days(self):
+        found = self.one(vevents(series(start="20270906T090000", end="20270906T100000",
+                                        rule="FREQ=WEEKLY;BYDAY=MO,WE")))
+        self.assertEqual(found["fields"]["days_of_week"], [1, 3])
+
+    def test_a_very_long_room_or_title_is_cut_not_refused(self):
+        fields = self.one(vevents(series(summary="ICSX 100 Tutorial " + "t" * 30_000,
+                                         extra="LOCATION:" + "r" * 30_000)))["fields"]
+        self.assertEqual((len(fields["title"]), len(fields["location"])), (500, 500))
+
+    def test_the_kind_follows_the_container(self):
+        for kind, expected in (("lab", "lab"), ("teaching", "teaching"), ("project", "work"), ("area", "work")):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.one(vevents(series()), kind=kind)["fields"]["kind"], expected)
+
+    def test_left_out_cancelled_and_moved_dates_become_one_day_changes(self):
+        text = vevents(instance("20270111T090000", "20270112T140000", end="20270112T150000"),
+                       series(rule="FREQ=WEEKLY;COUNT=5", extra="EXDATE:20270118T090000"),
+                       instance("20270125T090000", "20270125T090000", extra="STATUS:CANCELLED"))
+        out = run(text)
+        found = out["classes"][0]
+        self.assertEqual(found["exceptions"], {"2027-01-11": ("move", "2027-01-12T14:00", "2027-01-12T15:00"),
+                                               "2027-01-18": ("skip", None, None),
+                                               "2027-01-25": ("skip", None, None)})
+        self.assertEqual(found["fields"]["repeat_until"], "2027-02-01")
+        self.assertEqual((out["changed_instances"], out["cancelled"], out["skipped"]), (0, 0, 0))
+
+    def test_exdate_forms(self):
+        text = vevents(series(extra="EXDATE:20270111T060000Z,20270118T060000Z" + CRLF + "EXDATE;VALUE=DATE:20270125"))
+        self.assertEqual(sorted(run(text)["classes"][0]["exceptions"]), ["2027-01-11", "2027-01-18", "2027-01-25"])
+
+    def test_the_last_date_stays_the_end_when_it_is_left_out(self):
+        found = self.one(vevents(series(extra="EXDATE:20270125T090000")))
+        self.assertEqual((found["fields"]["repeat_until"], list(found["exceptions"])), ("2027-01-25", ["2027-01-25"]))
+
+    def test_dates_the_files_zone_puts_at_another_local_time_are_moved(self):
+        """New York changes its clocks on 14 March 2027; the computer (UTC+3) does not."""
+        text = CRLF.join(["BEGIN:VCALENDAR", NEW_YORK, "BEGIN:VEVENT", "UID:r@x", "SUMMARY:ICSX 100 Tutorial",
+                          "DTSTART;TZID=America/New_York:20270301T100000",
+                          "DTEND;TZID=America/New_York:20270301T110000", "RRULE:FREQ=WEEKLY;COUNT=4", "END:VEVENT",
+                          "END:VCALENDAR", ""])
+        found = self.one(text)
+        self.assertEqual((found["fields"]["start"], found["fields"]["days_of_week"], found["fields"]["repeat_until"]),
+                         ("2027-03-01T18:00", [1], "2027-03-22"))
+        self.assertEqual(found["exceptions"], {"2027-03-15": ("move", "2027-03-15T17:00", "2027-03-15T18:00"),
+                                               "2027-03-22": ("move", "2027-03-22T17:00", "2027-03-22T18:00")})
+
+    def test_an_evening_class_far_to_the_west_is_on_the_next_day_here(self):
+        text = CRLF.join(["BEGIN:VCALENDAR", NEW_YORK, "BEGIN:VEVENT", "UID:r@x", "SUMMARY:ICSX 100 Tutorial",
+                          "DTSTART;TZID=America/New_York:20270104T200000",
+                          "DTEND;TZID=America/New_York:20270104T210000",
+                          "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4", "END:VEVENT", "END:VCALENDAR", ""])
+        found = self.one(text)
+        self.assertEqual((found["fields"]["start"], found["fields"]["days_of_week"], found["fields"]["repeat_until"]),
+                         ("2027-01-05T04:00", [2, 4], "2027-01-14"))
+        self.assertEqual(found["exceptions"], {})
+
+    def test_every_other_week_is_one_event_per_date(self):
+        out = run(vevents(series(rule="FREQ=WEEKLY;INTERVAL=2;COUNT=4", extra="EXDATE:20270118T090000")))
+        self.assertEqual([(c["uid"], c["fields"]["start"], c["fields"]["end"], c["fields"]["recurrence"])
+                          for c in out["classes"]],
+                         [("r@x", "2027-01-04T09:00", "2027-01-04T10:00", "none"),
+                          ("r@x#20270201", "2027-02-01T09:00", "2027-02-01T10:00", "none"),
+                          ("r@x#20270215", "2027-02-15T09:00", "2027-02-15T10:00", "none")])
+
+    def test_a_class_already_in_the_timetable_is_left_alone(self):
+        out = run(vevents(series(extra="EXDATE:20270111T090000")), classes=["r@x"])
+        self.assertEqual((out["classes"], out["creates"], out["classes_kept"], out["skipped"]), ([], [], 1, 1))
+        out = run(vevents(series(rule="FREQ=WEEKLY;INTERVAL=2;COUNT=3")),
+                  classes=["r@x", "r@x#20270118", "r@x#20270201"])
+        self.assertEqual((out["classes"], out["classes_kept"]), ([], 3))
+
+    def test_one_that_1_0_0_imported_as_a_single_date_is_said_and_not_touched(self):
+        out = run(vevents(series()), row(7, "r@x", "2027-01-04T09:00", "ICSX 100 Tutorial"))
+        self.assertEqual((len(out["classes"]), out["old_single"], out["updates"], out["remembered"]), (1, 1, [], []))
+
+    def test_a_weekly_lab_session_is_a_class_but_a_weekly_lab_report_is_not(self):
+        for title in ("Lab section, ICSX 100", "Laboratory, ICSX 100"):
+            with self.subTest(title=title):
+                self.assertEqual(self.one(vevents(series(summary=title)))["fields"]["kind"], "lab")
+        out = run(vevents(series(summary="Lab report, ICSX 100")))
+        self.assertEqual((out["classes"], len(out["creates"])), ([], 4))
+
+    def test_what_is_due_or_has_no_length_is_not_a_class(self):
+        for text in (vevents(series(summary="ICSX 100 Homework")), vevents(series(summary="ICSX 100 Essay is due")),
+                     vevents(series(end="")), vevents(series(end="20270106T090000"))):
+            with self.subTest(text=text):
+                out = run(text)
+                self.assertEqual((out["classes"], len(out["creates"])), ([], 4))
+
+    def test_a_class_of_no_course_is_listed_once(self):
+        out = run(vevents(series(summary="Tutorial"), instance("20270111T090000", "20270112T090000", summary="Tutorial")))
+        self.assertEqual((out["classes"], [u["uid"] for u in out["unmatched"]]), ([], ["r@x"]))
+
+
+class WeeklyDeadlineTests(unittest.TestCase):
+    """Any other weekly series is one item for each date."""
+
+    def test_one_item_for_each_date_the_first_under_the_plain_uid(self):
+        out = run(vevents(quiz()))
+        self.assertEqual([(c["uid"], c["due"], c["title"], c["type"]) for c in out["creates"]],
+                         [("q@x", "2027-01-04T09:00", "ICSX 100 Quiz", "quiz"),
+                          ("q@x#20270111", "2027-01-11T09:00", "ICSX 100 Quiz", "quiz"),
+                          ("q@x#20270118", "2027-01-18T09:00", "ICSX 100 Quiz", "quiz"),
+                          ("q@x#20270125", "2027-01-25T09:00", "ICSX 100 Quiz", "quiz")])
+        self.assertEqual((out["classes"], out["repeating"], out["skipped"]), ([], 0, 0))
+
+    def test_all_day_dates_are_due_at_the_end_of_the_day(self):
+        text = vevents("UID:q@x\r\nSUMMARY:ICSX 100 Quiz\r\nDTSTART;VALUE=DATE:20270104\r\n"
+                       "RRULE:FREQ=WEEKLY;UNTIL=20270111")
+        self.assertEqual(dues(run(text)), ["2027-01-04T23:59", "2027-01-11T23:59"])
+
+    def test_interval_days_and_the_week_start(self):
+        out = run(vevents(quiz(rule="FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;COUNT=4")))
+        self.assertEqual([d[:10] for d in dues(out)], ["2027-01-04", "2027-01-10", "2027-01-18", "2027-01-24"])
+        out = run(vevents(quiz(rule="FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU;COUNT=4")))
+        self.assertEqual([d[:10] for d in dues(out)], ["2027-01-04", "2027-01-17", "2027-01-18", "2027-01-31"])
+
+    def test_until_takes_the_date_it_names(self):
+        for until in ("20270118", "20270118T090000", "20270118T060000Z"):
+            with self.subTest(until=until):
+                self.assertEqual(len(run(vevents(quiz(rule=f"FREQ=WEEKLY;UNTIL={until}")))["creates"]), 3)
+
+    def test_left_out_cancelled_and_moved_dates(self):
+        text = vevents(quiz(extra="EXDATE:20270111T090000"),
+                       instance("20270118T090000", "20270120T140000", uid="q@x", summary="ICSX 100 Quiz (later)"),
+                       instance("20270125T090000", "20270125T090000", uid="q@x", extra="STATUS:CANCELLED"))
+        out = run(text)
+        self.assertEqual([(c["uid"], c["due"], c["title"]) for c in out["creates"]],
+                         [("q@x", "2027-01-04T09:00", "ICSX 100 Quiz"),
+                          ("q@x#20270118", "2027-01-20T14:00", "ICSX 100 Quiz (later)")])
+        self.assertEqual((out["changed_instances"], out["cancelled_kept"]), (0, 0))
+
+    def test_a_changed_date_the_series_does_not_have_is_counted_as_left_out(self):
+        out = run(vevents(quiz(), instance("20270106T090000", "20270107T090000", uid="q@x")))
+        self.assertEqual((len(out["creates"]), out["changed_instances"]), (4, 1))
+
+    def test_past_dates_are_not_brought_in_and_are_counted(self):
+        out = run(vevents(quiz()), now=datetime(2027, 1, 12))
+        self.assertEqual([c["uid"] for c in out["creates"]], ["q@x#20270118", "q@x#20270125"])
+        self.assertEqual((out["past_repeats"], out["skipped"]), (2, 2))
+        out = run(vevents(quiz()), row(1, "q@x", "2027-01-04T09:00"), now=datetime(2027, 1, 12))
+        self.assertEqual((out["past_repeats"], out["skipped"], out["updates"]), (1, 2, []))
+
+    def test_importing_again_changes_nothing(self):
+        existing = {}
+        for i, c in enumerate(run(vevents(quiz()))["creates"]):
+            existing.update(row(i + 1, c["uid"], c["due"], c["title"]))
+        again = run(vevents(quiz()), existing)
+        self.assertEqual((again["creates"], again["updates"], again["remembered"], again["skipped"]), ([], [], [], 4))
+
+    def test_what_1_0_0_imported_is_matched_and_a_hand_edit_is_kept(self):
+        existing = {"q@x": {"id": 9, "course_id": 1, "title": "My own name", "due": "2027-01-05T12:00",
+                            "import_title": "ICSX 100 Quiz", "import_due": "2027-01-04T09:00"}}
+        out = run(vevents(quiz()), existing)
+        self.assertEqual((len(out["creates"]), out["updates"], out["remembered"]), (3, [], []))
+
+    def test_a_cancelled_date_already_here_stays_and_is_said(self):
+        out = run(vevents(quiz(extra="EXDATE:20270111T090000")), row(2, "q@x#20270111", "2027-01-11T09:00"))
+        self.assertEqual((out["cancelled_kept"], out["updates"], len(out["creates"])), (1, [], 3))
+
+    def test_no_end_date_stops_at_the_end_of_term_or_26_weeks_ahead(self):
+        out = run(vevents(quiz(rule="FREQ=WEEKLY")), term_end="2027-01-25")
+        self.assertEqual((len(out["creates"]), out["open_until"], out["capped"]), (4, "2027-01-25", 0))
+        out = run(vevents(quiz(rule="FREQ=WEEKLY")))
+        self.assertEqual((dues(out)[-1][:10], out["open_until"]), ("2027-06-28", "2027-07-02"))
+        out = run(vevents(quiz(rule="FREQ=WEEKLY")), term_end="2026-05-01")     # a term that ended before it began
+        self.assertEqual(out["open_until"], "2027-07-02")
+
+    def test_an_old_series_with_no_end_still_reaches_today(self):
+        out = run(vevents(quiz(start="19900101T090000", rule="FREQ=WEEKLY")), now=datetime(2027, 1, 5))
+        self.assertEqual((dues(out)[0], out["capped"]), ("2027-01-11T09:00", 0))
+
+    def test_dates_the_default_course_took_keep_it(self):
+        courses = [mk_course(1, "ICSX 100"), mk_course(2, "ICSX 200")]
+        existing = row(3, "q@x", "2027-01-04T09:00", "Quiz")
+        existing["q@x"]["course_id"] = 2
+        out = run(vevents(quiz(summary="Quiz")), existing, courses=courses)
+        self.assertEqual(([c["course_id"] for c in out["creates"]], out["unmatched"]), ([2, 2, 2], []))
+
+    def test_a_series_of_no_course_is_listed_once(self):
+        out = run(vevents(quiz(summary="Quiz")))
+        self.assertEqual((out["creates"], [(u["uid"], u["due"]) for u in out["unmatched"]]),
+                         ([], [("q@x", "2027-01-04T09:00")]))
+
+    def test_rules_compass_does_not_follow_stay_one_date(self):
+        for rule, extra in (("FREQ=DAILY;COUNT=3", ""), ("FREQ=MONTHLY", ""), ("FREQ=WEEKLY;BYSETPOS=1", ""),
+                            ("FREQ=WEEKLY;BYDAY=1MO", ""), ("FREQ=WEEKLY;INTERVAL=0", ""),
+                            ("FREQ=WEEKLY;COUNT=x", ""), ("FREQ=WEEKLY;BYDAY=TU", ""),
+                            ("FREQ=WEEKLY;COUNT=2", "RDATE:20270301T090000")):
+            with self.subTest(rule=rule):
+                out = run(vevents(quiz(rule=rule, extra=extra)))
+                self.assertEqual((dues(out), out["repeating"]), (["2027-01-04T09:00"], 1))
+
+
+class HostileSeriesTests(unittest.TestCase):
+    def quickly(self, text, seconds=5.0):
+        start = time.perf_counter()
+        out = run(text)
+        self.assertLess(time.perf_counter() - start, seconds)
+        return out
+
+    def test_a_huge_count_is_cut_and_said(self):
+        for rule in ("FREQ=WEEKLY;COUNT=999999999", "FREQ=WEEKLY;UNTIL=99991231",
+                     "FREQ=WEEKLY;BYDAY=SU,MO,TU,WE,TH,FR,SA;UNTIL=21001231"):
+            with self.subTest(rule=rule):
+                out = self.quickly(vevents(quiz(rule=rule)))
+                self.assertEqual((len(out["creates"]), out["capped"]), (icsio.MAX_SERIES_ITEMS, 1))
+
+    def test_very_many_series_stop_at_the_limit_of_one_file(self):
+        out = self.quickly(vevents(*[quiz(uid=f"q{i}@x", rule="FREQ=WEEKLY") for i in range(2000)]))
+        self.assertEqual(len(out["creates"]), icsio.MAX_FILE_ITEMS)
+        self.assertGreater(out["capped"], 0)
+        out = self.quickly(vevents(*[series(uid=f"c{i}@x", start="19700105T090000", end="19700105T100000",
+                                            rule="FREQ=WEEKLY") for i in range(2000)]))
+        self.assertLessEqual(len(out["classes"]), icsio.MAX_FILE_ITEMS)
+
+    def test_a_file_over_the_limit_adds_nothing_more_the_second_time(self):
+        text = vevents(*[series(uid=f"c{i}@x") for i in range(icsio.MAX_FILE_ITEMS + 5)])
+        first = run(text)
+        again = run(text, classes=[c["uid"] for c in first["classes"]])
+        self.assertEqual((len(first["classes"]), again["classes"], again["capped"]), (icsio.MAX_FILE_ITEMS, [], 5))
+
+    def test_an_over_long_fortnightly_class_adds_nothing_more_the_second_time(self):
+        text = vevents(series(start="19700105T090000", end="19700105T100000", rule="FREQ=WEEKLY;INTERVAL=2;COUNT=300"))
+        first = run(text)
+        again = run(text, classes=[c["uid"] for c in first["classes"]])
+        self.assertEqual((len(first["classes"]), again["classes"], again["capped"]), (icsio.MAX_SERIES_ITEMS, [], 1))
+
+    def test_series_of_no_course_do_not_use_up_the_limit_of_the_file(self):
+        lost = [quiz(uid=f"q{i}@x", summary="Quiz", rule="FREQ=WEEKLY") for i in range(40)]
+        out = run(vevents(*lost, quiz()))
+        self.assertEqual((len(out["creates"]), len(out["unmatched"]), out["capped"]), (4, 40, 0))
+
+    def test_a_huge_list_of_left_out_dates(self):
+        extra = "EXDATE:" + ",".join(["20270111T090000"] * 60_000)
+        self.assertEqual(len(self.quickly(vevents(quiz(extra=extra)))["creates"]), 3)
+
+    def test_impossible_lengths_and_intervals(self):
+        text = vevents("UID:d@x\r\nSUMMARY:ICSX 100 Tutorial\r\nDTSTART:20270104T090000\r\nDURATION:P999999W\r\n"
+                       "RRULE:FREQ=WEEKLY;COUNT=2", quiz(rule="FREQ=WEEKLY;INTERVAL=999999999"))
+        self.assertEqual(self.quickly(text)["classes"], [])
 
 
 class CancelledEventTests(unittest.TestCase):

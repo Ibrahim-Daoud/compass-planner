@@ -543,6 +543,54 @@ class IcsApiTests(ApiCase):
         self.rejects(self.post("/api/import/ics", {"text": "hello"}), 400, "text")
         self.rejects(self.post("/api/import/ics", {}), 400, "text")
 
+    @staticmethod
+    def weekly(tag, code):
+        """A weekly class (Mondays 09:00) and a weekly quiz (Tuesdays), four times each from 2 November 2026."""
+        return ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+                "BEGIN:VEVENT\r\nUID:%s-class@x\r\nSUMMARY:%s Tutorial\r\nDTSTART:20261102T090000\r\n"
+                "DTEND:20261102T100000\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20261109T090000\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nUID:%s-class@x\r\nRECURRENCE-ID:20261116T090000\r\nSUMMARY:%s Tutorial\r\n"
+                "DTSTART:20261117T140000\r\nDTEND:20261117T150000\r\nEND:VEVENT\r\n"
+                "BEGIN:VEVENT\r\nUID:%s-quiz@x\r\nSUMMARY:%s Quiz\r\nDTSTART:20261103T110000\r\n"
+                "RRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n") % (tag, code, tag, code, tag, code)
+
+    def classes_of(self, course):
+        return [e for e in self.ok(self.get("/api/events")) if e["course_id"] == course["id"]]
+
+    def test_weekly_series_are_expanded_once(self):
+        course = self.new_course("ICS 555")
+        text = self.weekly("wk", "ICS 555")
+        first = self.ok(self.post("/api/import/ics", {"text": text}))
+        self.assertEqual((first["created"], first["classes"], first["repeating"], first["skipped"]), (5, 1, 0, 0))
+        event, = self.classes_of(course)
+        self.assertEqual((event["recurrence"], event["days_of_week"], event["repeat_until"], event["required"],
+                          event["source_uid"]), ("weekly", [1], "2026-11-23", 1, "wk-class@x"))
+        shown = [(i["start"], i["source"]) for i in self.ok(self.get("/api/calendar?from=2026-11-01&to=2026-11-28"))
+                 if i["course_id"] == course["id"] and i["source"] == "event" and not i.get("skipped")]
+        self.assertEqual([s for s, _ in shown], ["2026-11-02T09:00", "2026-11-17T14:00", "2026-11-23T09:00"])
+        quizzes = self.ok(self.get(f"/api/assessments?course_id={course['id']}"))
+        self.assertEqual([q["due"] for q in quizzes], ["2026-11-03T11:00", "2026-11-10T11:00", "2026-11-17T11:00",
+                                                       "2026-11-24T11:00"])
+
+        again = self.ok(self.post("/api/import/ics", {"text": text}))
+        self.assertEqual((again["created"], again["updated"], again["classes"], again["classes_kept"]), (0, 0, 0, 1))
+        self.assertEqual(len(self.classes_of(course)), 1)
+        self.assertEqual(len(self.ok(self.get(f"/api/assessments?course_id={course['id']}"))), 4)
+
+    def test_what_the_user_changed_in_a_class_survives_a_second_import(self):
+        course = self.new_course("ICS 556")
+        text = self.weekly("kept", "ICS 556")
+        self.ok(self.post("/api/import/ics", {"text": text}))
+        event, = self.classes_of(course)
+        self.patch(f"/api/events/{event['id']}", {"title": "My tutorial", "source_uid": "forged"})
+        self.delete(f"/api/events/{event['id']}/occurrences/2026-11-09")        # that day does happen after all
+        self.ok(self.post("/api/import/ics", {"text": text}))
+        kept, = self.classes_of(course)
+        self.assertEqual((kept["title"], kept["source_uid"]), ("My tutorial", "kept-class@x"))
+        days = [i["start"][:10] for i in self.ok(self.get("/api/calendar?from=2026-11-08&to=2026-11-14"))
+                if i["course_id"] == course["id"] and i["source"] == "event"]
+        self.assertEqual(days, ["2026-11-09"])
+
     def test_export(self):
         status, body, resp = self.get("/api/export.ics?scope=academic")
         self.assertEqual(status, 200)

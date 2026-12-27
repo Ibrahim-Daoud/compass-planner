@@ -288,16 +288,17 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   `type` for assessments is the lead key: `exam`, `quiz`, `assignment` or `default`.
 - `GET /api/export.ics?scope=all|academic` -> `text/calendar`, attachment. UIDs are `compass-<kind>-<key>[-date]@compass.local`;
   the random `key` is made at the first export (table `export_keys`) and never reused after a delete. `POST /api/import/ics {text, course_id?}` ->
-  `{created, updated, skipped, unmatched: [{uid, summary, due}], own, cancelled, repeating, changed_instances, unknown_zone, past}`. `skipped` is the total; `own` (a
+  `{created, updated, skipped, unmatched: [{uid, summary, due}], own, cancelled, repeating, changed_instances, unknown_zone, past, classes, classes_kept, past_repeats, cancelled_kept, old_single, capped, open_until}`. `skipped` is the total; `own` (a
   Compass export) and `cancelled` (`STATUS:CANCELLED`) count some of them. A cancellation adds nothing and removes
-  nothing that an earlier import added. Repeating events are not expanded: a series (`RRULE`, `RDATE`, or
-  several `RECURRENCE-ID` instances under one UID) becomes one assessment on its first date. `repeating` counts those
-  series and `changed_instances` the changed or cancelled dates of them that were left out. A time with a `TZID` is
+  nothing that an earlier import added. Weekly series are expanded (see "Weekly series in an import" below). Any other repeat (another `FREQ`, a weekly
+  rule with `BYSETPOS` / `BYMONTH` / numbered days or a `DTSTART` that is not one of its `BYDAY` days, `RDATE`, or several `RECURRENCE-ID` instances with no series) becomes
+  one assessment on its first date: `repeating` counts those and `changed_instances` the changed or cancelled dates that
+  were left out. A time with a `TZID` is
   converted by the rules in the file's own `VTIMEZONE` (yearly rules, `RDATE`, daylight saving included); when the file
   has none, or one that is not understood, the written time is kept and `unknown_zone` counts it. `past` counts the new
   items that are already over. A past exam, quiz or presentation gets no `Prepare:` task (a past assignment, lab report
   or project still gets `Finish:`); if the calendar later moves it ahead, the task is created then. Both screens that import (Settings and the setup wizard) word the answer with
-  `web/js/icskit.js`, so what was left out is always said. Each VEVENT becomes an assessment keyed by UID; re-importing is a no-op;
+  `web/js/icskit.js`, so what was left out is always said. Each VEVENT that is not a weekly class becomes an assessment keyed by UID (a series: one a date); re-importing is a no-op;
   a known UID updates only `title` / `due`, and only a field whose incoming value differs from the value seen at the
   **last import** (stored in the server-owned `import_title` / `import_due`), so a title or due date edited by hand
   survives a re-import unless the calendar itself changes that field. Skipped: no start (including a year outside
@@ -305,6 +306,23 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   already up to date. `course_id` assigns otherwise-unmatched events to that course.
   Matching: "SW 612 Labs Report 2" / "SW 612 Lab ..." / "SW 612 L" go to the lab course `SW 612 L`, never to the
   lecture course. Type guess checks `project` before `midterm`/`final` ("Midterm Project" is a project).
+- **Weekly series in an import** (`app/icsrepeat.py`: `FREQ=WEEKLY` with `INTERVAL`, `BYDAY`, `COUNT`, `UNTIL`, `WKST`). Dates are
+  counted in the file's own zone, then converted to local time.
+  - A **class** (timed, lasting up to a day, type guess `other` or a lab session, summary not "... due"; `created` counts it and so does `classes`)
+    becomes one weekly event of the matched course (`kind` lecture/lab/teaching as the container, else `work`), `repeat_until` from
+    `COUNT`/`UNTIL`, empty without one. `EXDATE` and cancelled instances are `skip` exceptions; a `RECURRENCE-ID` instance, or a date
+    that daylight saving in the file's zone puts at another local time, is a `move`. With `INTERVAL` over 1 it is one one-off event a date.
+    The event keeps the series in `events.source_uid`; a later import leaves it exactly as it is (`classes_kept`), calendar changes
+    included. An assessment an earlier version made from the same series stays (`old_single`). A summary with the word "lab" or
+    "laboratory" and no "report" is a lab session: a class of kind `lab`. A lecture code followed by "Lab" still matches only its
+    lab course.
+  - Any other series is one assessment a date. The first keeps the plain UID, later ones are `<UID>#<original date as YYYYMMDD>`.
+    A past date that is not already here is not imported (`past_repeats`); a date the calendar dropped that is here stays
+    (`cancelled_kept`). `RANGE=THISANDFUTURE` instances are not applied (`changed_instances`).
+  - No end: dated items stop at the `term_end` setting, or 26 weeks ahead when none is set or it ended before the series began;
+    `open_until` is that date. A weekly class without an end has no `repeat_until`.
+  - Limits: 200 new dates a series and 500 a file from today on, 10,000 dates walked a series and 50,000 a file, 2,000 `EXDATE`
+    values an event. `capped` counts the series cut short.
 - `GET /api/resources/scan?course_id=` -> array `[{name, path, rel, ext, size, mtime, modified, is_guide}]` (course `folder_path`, depth 3, max 200, newest first).
 - `POST /api/open {path}` -> `{opened: <resolved path>}`. 400 for URLs, empty or **non-absolute** paths
   (`os.path.isabs`, checked before anything is resolved); 403 outside allowed roots (course folders + `allowed_roots`);
@@ -418,7 +436,7 @@ Rules the actions follow (`app/actions.py`, `app/when.py`):
 
 ## Database
 
-`PRAGMA user_version` is **13**. Existing databases are upgraded in place on startup (a copy of the old file is put in the
+`PRAGMA user_version` is **15**. Existing databases are upgraded in place on startup (a copy of the old file is put in the
 backups folder first when an upgrade is about to run).
 
 - Version 2 adds `assessments.import_title` and `assessments.import_due` (last imported title/due; rows that already have a
@@ -436,6 +454,8 @@ backups folder first when an upgrade is about to run).
 - Versions 9 to 12 add `assessments.postponed` / `news_at`, the generic career and club settings, the stored week start and
   `assessments.duration_min`.
 - Version 13 renames the club category to `club` in tasks, events, the weekly target and stored proposals.
+- Version 14 adds `courses.term`; version 15 adds the `export_keys` table and `events.source_uid` (server-owned: the calendar series
+  an import made an event from). See ARCHITECTURE section 3.
 
 ## Moodle (V3 step 4: connect, status, disconnect)
 
@@ -765,7 +785,7 @@ Applying a proposal by hand does not notify.
 `moodle.fetch_calendar()` GETs the stored link: the link must be `<the Moodle site URL>/calendar/export_execute.php?...authtoken=...` (same check as saving it), 20 s timeout, no redirects, at most 4 MB, and the answer must be an
 `.ics`. Errors carry safe messages and never the link (403/404/redirect/not a calendar give code `invalidtoken`, "The Moodle calendar link no longer works. Get a new one in Settings."). `moodleics.import_new` reads it with the existing
 `icsio.plan_import`, deadlines only: new events of a known course that are ahead and validate as checked are added through `actions` (one `moodle-auto` log row, Undo, the same notifications) and get their `uid` so tomorrow doesn't add them
-again. Changed dates are only counted (`changed`), unmatched events are counted (`unmatched`), nothing is deleted or moved, and there is no cap (the duplicate check is the guard). The run's `diff.source` is `"ics"`.
+again. Changed dates are only counted (`changed`), unmatched events are counted (`unmatched`), nothing is deleted or moved, and there is no cap of its own (the duplicate check is the guard; weekly series keep the import's limits). Weekly classes are left out: this adds no timetable. The run's `diff.source` is `"ics"`.
 
 ### Tests
 

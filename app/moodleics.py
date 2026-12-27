@@ -4,7 +4,8 @@ The link is fetched (``moodle.fetch_calendar``: HTTPS to Moodle only, a timeout,
 existing ``.ics`` import (``icsio.plan_import``). Deadlines only: a new event for a known course that is still ahead
 and validates as a checked row is added through ``actions`` (one log row, one Undo, the same notifications as the
 key route). The import then stamps the event's ``uid`` on the new assessment so tomorrow's check does not add it
-again. Changed dates in the calendar are counted, not applied (D14), and nothing is ever deleted.
+again. Changed dates in the calendar are counted, not applied (D14), and nothing is ever deleted. A weekly series of
+deadlines is expanded as the import does; a weekly class is left to the import, since this adds no timetable.
 """
 
 from __future__ import annotations
@@ -36,7 +37,8 @@ def import_new(conn: sqlite3.Connection, now: datetime, text: str) -> dict:
     with ``source: "ics"``, ``auto`` (what was added), ``changed`` (dates that differ, not applied) and ``unmatched``."""
     courses = db.select_rows(conn, "courses")
     existing = {a["uid"]: a for a in db.select_rows(conn, "assessments") if a["uid"]}
-    plan = icsio.plan_import(icsio.parse_ics(text), courses, existing, None)
+    plan = icsio.plan_import(icsio.parse_ics(text), courses, existing, None, now=now,
+                             term_end=db.get_settings(conn)["term_end"], existing_classes=db.imported_class_uids(conn))
     declined = moodleauto.load_declined(conn)
     now_s = fmt_dt(now)
     by_course = {c["id"]: c for c in courses}

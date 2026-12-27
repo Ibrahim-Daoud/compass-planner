@@ -59,6 +59,7 @@ New setting `role`: `student` (default, and what every existing database gets), 
 
 - `export_keys (kind, row_id, key)`. A calendar export names each record `compass-<kind>-<random key>@compass.local`; row numbers would be given out again after a delete and are the same on every computer. Keys are made at export time and travel with a backup. A new record drops any key left under its number (`db._new_record`, on both insert paths). No trigger: a restored file is refused if it holds code Compass does not create.
 - Created by the migration, not declared in `TABLES`, so older backups still pass the check that runs before they are upgraded.
+- `events.source_uid TEXT` (NULL): the UID, or `UID#date`, of the weekly class series an `.ics` import made the event from, so the file can be imported again without a second copy. A column, declared in `TABLES` as read-only and added conditionally like migration 14; no index.
 - Compass 1.0.0 named records by row number. Those files are still recognised on import (every `@compass.local` UID is). A calendar that already holds such an export shows the same items a second time after importing a newer one.
 
 ## 4. Terms
