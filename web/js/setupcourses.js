@@ -60,6 +60,15 @@ export function courseRowsToPayloads(rows, existingCodes = [], { kind, missing =
   return { courses, errors };
 }
 
+// ---------------------------------------------------------------- the last step
+
+/** What the last setup screen says. Someone who already added courses or projects is sent to them, not told Compass is empty. */
+export function doneScreen({ name, count, containers }) {
+  const lead = `That is everything${name ? `, ${name}` : ''}.`;
+  if (count > 0) return { added: true, lead };
+  return { added: false, lead: `${lead} Compass is empty until you add your ${containers}, which takes a few minutes.` };
+}
+
 // ---------------------------------------------------------------- the "Your exams" step
 
 const EXAM_KINDS = [['midterm', 'Midterm'], ['final', 'Final']];

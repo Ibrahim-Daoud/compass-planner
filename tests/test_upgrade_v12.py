@@ -1,4 +1,4 @@
-"""Upgrading a populated version 12 or 13 database to 14 keeps every row and setting; its backup restores."""
+"""Upgrading a populated version 12 or 13 database keeps every row and setting; its backup restores."""
 
 import json
 import sqlite3
@@ -26,8 +26,9 @@ def load(path, version):
 
 
 def dump(conn):
-    """Every row of every table, without the column version 14 adds."""
-    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+    """Every row of every table, without the column version 14 adds or the (empty) table version 15 adds."""
+    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' "
+                                        "AND name <> 'export_keys' ORDER BY name")]
     out = {}
     for name in names:
         rows = [{k: r[k] for k in r.keys() if (name, k) != ("courses", "term")}

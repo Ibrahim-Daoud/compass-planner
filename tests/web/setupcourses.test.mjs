@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blankRows, blankRow, isEmptyRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, officeRowsToPayloads, routineRowsToPayloads, classesStart, termEndProblem } from '../../web/js/setupcourses.js';
+import { blankRows, blankRow, isEmptyRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, officeRowsToPayloads, routineRowsToPayloads, classesStart, termEndProblem, doneScreen } from '../../web/js/setupcourses.js';
 
 test('blank rows are empty and skipped', () => {
   assert.equal(blankRows().length, 3);
@@ -156,4 +156,13 @@ test('a last day of term before the first class is said in plain words, naming t
   assert.equal(termEndProblem({ from: '2026-12-20', until: '2026-12-20', step: 'Your week' }), null);
   assert.equal(termEndProblem({ from: '2026-12-20', until: '2027-04-30', step: 'Your week' }), null);
   assert.equal(termEndProblem({ from: '2026-12-20', until: '', step: 'Your week' }), null);
+});
+
+test('the last setup screen says Compass is empty only when it is', () => {
+  assert.deepEqual(doneScreen({ name: 'Sam', count: 0, containers: 'courses' }),
+    { added: false, lead: 'That is everything, Sam. Compass is empty until you add your courses, which takes a few minutes.' });
+  assert.deepEqual(doneScreen({ name: '', count: 0, containers: 'projects' }),
+    { added: false, lead: 'That is everything. Compass is empty until you add your projects, which takes a few minutes.' });
+  assert.deepEqual(doneScreen({ name: 'Sam', count: 2, containers: 'courses' }), { added: true, lead: 'That is everything, Sam.' });
+  assert.deepEqual(doneScreen({ name: '', count: 1, containers: 'courses' }), { added: true, lead: 'That is everything.' });
 });

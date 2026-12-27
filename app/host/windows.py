@@ -46,6 +46,9 @@ def tell_user(title: str, text: str) -> None:
     try:
         if sys.stderr is not None:
             print(f"{title}: {text}", file=sys.stderr)
+    except Exception:                  # noqa: BLE001 - a log that cannot be written must not cost the box
+        pass
+    try:
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, text, title, MB_ICONINFORMATION | MB_SETFOREGROUND)
     except Exception:                  # noqa: BLE001 - a message must never break the caller

@@ -84,7 +84,7 @@ class MigrationFiveTests(unittest.TestCase):
         new_sql = {r[0]: r[1] for r in self.conn.execute("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
         for name, sql in old_sql.items():
             self.assertEqual(new_sql[name], sql, name)
-        self.assertEqual(self.tables(), sorted(old + ["event_exceptions", "notifications", "runway"]))
+        self.assertEqual(self.tables(), sorted(old + ["event_exceptions", "notifications", "runway", "export_keys"]))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM event_exceptions").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(self.conn.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -796,8 +796,12 @@ class OccurrenceRouteTests(OccurrenceApiCase):
         self.assertFalse(any(r["key"].startswith(f"event:{event['id']}:2026-10-18") for r in after))
         status, text, _ = self.get("/api/export.ics?scope=all")
         self.assertEqual(status, 200)
-        self.assertNotIn(f"compass-event-{event['id']}-20261018@", text)
-        self.assertIn(f"compass-event-{event['id']}-20261020@", text)
+        text = text.decode("utf-8") if isinstance(text, bytes) else text
+        conn = self.app.connect()
+        self.addCleanup(conn.close)
+        key = db.export_keys(conn)["event"][event["id"]]
+        self.assertNotIn(f"compass-event-{key}-20261018@", text)
+        self.assertIn(f"compass-event-{key}-20261020@", text)
 
 
 if __name__ == "__main__":

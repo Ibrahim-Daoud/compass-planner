@@ -12,6 +12,7 @@ import {
 import * as D from '../dates.js';
 import { getTheme, setTheme } from '../app.js';
 import { notificationState, enableNotifications, testReminder } from '../reminders.js';
+import { importHeadline, importNotes } from '../icskit.js';
 import * as M from '../moodlekit.js';
 import * as A from '../alertskit.js';
 import * as I from '../inboundkit.js';
@@ -1030,7 +1031,8 @@ export async function render(root, ctx) {
       const unmatched = res.unmatched || [];
       mount(result, h('div.callout.callout-accent', icon('check'),
         h('div.stack-sm.grow',
-          h('span.strong', `Imported: ${res.created || 0} new, ${res.updated || 0} updated, ${Array.isArray(res.skipped) ? res.skipped.length : (res.skipped || 0)} skipped.`),
+          h('span.strong', importHeadline(res)),
+          ...importNotes(res).map((note) => h('span.small', note)),
           unmatched.length ? h('div.stack-xs',
             h('span.small', `${plural(unmatched.length, 'item')} could not be matched to a ${container}. Pick a default ${container} above and import again, or add them in Triage.`),
             h('ul.small.muted', unmatched.slice(0, 8).map((u) => h('li', typeof u === 'string' ? u : (u.summary || u.title || JSON.stringify(u)))))) : null,

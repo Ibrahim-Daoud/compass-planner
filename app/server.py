@@ -15,6 +15,7 @@ import logging.handlers
 import mimetypes
 import os
 import re
+import sqlite3
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -349,17 +350,29 @@ class _LogStream(io.TextIOBase):
     def __init__(self, handler: logging.Handler):
         self.handler = handler
         self._pending = ""
+        self._busy = threading.local()
 
     def writable(self) -> bool:
         return True
 
     def write(self, text) -> int:
-        self._pending += str(text)
+        # logging reports its own failures on stderr, which is this stream: when the log cannot be written, that
+        # report must be dropped or it calls back into the log until the stack runs out.
+        if getattr(self._busy, "writing", False):
+            return len(text)
+        self._busy.writing = True
+        try:
+            self._write(str(text))
+        finally:
+            self._busy.writing = False
+        return len(text)
+
+    def _write(self, text: str) -> None:
+        self._pending += text
         while "\n" in self._pending:
             line, self._pending = self._pending.split("\n", 1)
             self.handler.handle(logging.makeLogRecord({"msg": line, "levelno": logging.INFO, "levelname": "INFO",
                                                        "name": "compass"}))
-        return len(text)
 
     def flush(self) -> None:
         pass
@@ -373,24 +386,26 @@ def rotating_log_handler(path: Path) -> logging.Handler:
     return handler
 
 
-def _attach_log_if_windowless(db_path: Path) -> None:
+def _attach_log_if_windowless(db_path: Path) -> bool:
     """Under pythonw or the windowed PyInstaller build stdout/stderr are None, and any print would crash. Send
-    them (and the app's own log messages) to a rotating log file next to the DB: 1 MB, 3 files."""
+    them (and the app's own log messages) to a rotating log file next to the DB: 1 MB, 3 files. True when there was
+    no console."""
     if sys.stdout is not None and sys.stderr is not None:
-        return
+        return False
     try:
         handler = rotating_log_handler(db_path.parent / "compass.log")
     except OSError:
         devnull = open(os.devnull, "w", encoding="utf-8")
         sys.stdout = sys.stdout or devnull
         sys.stderr = sys.stderr or devnull
-        return
+        return True
     stream = _LogStream(handler)
     sys.stdout = sys.stdout or stream
     sys.stderr = sys.stderr or stream
     root = logging.getLogger("compass")
     root.addHandler(handler)
     root.setLevel(logging.INFO)
+    return True
 
 
 def _open_later(url: str) -> None:
@@ -413,14 +428,28 @@ def _bind(port: int | None, verbose: bool, app: api.App):
 HAND_OVER_SECONDS = 20.0
 
 
-def _hand_over(args) -> int:
+def _cannot_start(message: str, dialog: bool) -> int:
+    """Say why Compass is not starting. ``dialog``: someone double-clicked a build with no console, so the log alone
+    would look like nothing happened. Always 1."""
+    if dialog:
+        host.tell_user("Compass", message)      # also writes to stderr, which is the log there
+    else:
+        print(message)
+    return 1
+
+
+def _cannot_open(db_path: Path, exc: Exception, dialog: bool) -> int:
+    return _cannot_start(f"Compass could not open its data:\n{db_path}\n\nCheck that this file and its folder can be "
+                         f"written to.\n\n{type(exc).__name__}: {exc}", dialog)
+
+
+def _hand_over(args, dialog: bool = False) -> int:
     """Another Compass holds the mutex: show it (unless --background) and leave."""
     # The first Compass holds the mutex from the start but answers only once it is migrated and serving, which can
     # take a while on a big database or a slow disk: wait for it (up to HAND_OVER_SECONDS) instead of giving up.
     port = instance.wait_for_running(seconds=HAND_OVER_SECONDS)
     if port is None:
-        print("Compass is still starting. Try again in a moment.")
-        return 1
+        return _cannot_start("Compass is still starting. Try again in a moment.", dialog)
     if not args.no_browser:
         host.open_browser(f"http://{HOST}:{port}/")
     return 0
@@ -430,7 +459,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     default_db = args.db is None
     db_path = Path(args.db).expanduser().resolve() if args.db else paths.db_path().resolve()
-    _attach_log_if_windowless(db_path)
+    dialog = _attach_log_if_windowless(db_path) and not args.no_browser       # not at sign-in: nobody asked
     if args.port is not None and not 0 <= args.port <= 65535:
         print("Port must be between 0 and 65535.", file=sys.stderr)
         return 2
@@ -439,15 +468,24 @@ def main(argv=None) -> int:
     if managed:
         mutex = host.acquire_instance()
         if not mutex.owned:
-            return _hand_over(args)
-        secret = instance.ensure_secret()            # proves to a second launch / --quit that this really is Compass
+            return _hand_over(args, dialog)
+        try:
+            secret = instance.ensure_secret()        # proves to a second launch / --quit that this really is Compass
+        except OSError as exc:
+            mutex.release()
+            return _cannot_open(db_path, exc, dialog)
         running = instance.find_running()            # e.g. a Compass from before the mutex existed
         if running is not None:
             if not args.no_browser:
                 host.open_browser(f"http://{HOST}:{running}/")
             mutex.release()
             return 0
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        if mutex:
+            mutex.release()
+        return _cannot_open(db_path, exc, dialog)
     backups = DEFAULT_BACKUPS if default_db else None
     app = api.App(db_path, backups_dir=backups, shell=host.make_shell())
     if managed:
@@ -457,8 +495,8 @@ def main(argv=None) -> int:
         if mutex:
             mutex.release()
         if args.port is None:
-            print(f"No free port between {instance.FIRST_PORT} and {instance.LAST_PORT}.")
-            return 1
+            return _cannot_start(f"No free port between {instance.FIRST_PORT} and {instance.LAST_PORT}. Close the "
+                                 "programs using them, or restart the computer.", dialog)
         url = f"http://{HOST}:{args.port}/"
         if not instance.probe(args.port):
             print(f"Port {args.port} is already in use by another program. Use --port to pick a different port.")
@@ -471,7 +509,14 @@ def main(argv=None) -> int:
         return 0
 
     app.request_stop = lambda: threading.Timer(0.4, httpd.shutdown).start()     # after the answer has gone out
-    info = app.startup()
+    try:
+        info = app.startup()
+    except (OSError, sqlite3.Error, RuntimeError) as exc:      # RuntimeError: a database from a newer Compass
+        httpd.server_close()
+        if mutex:
+            mutex.release()
+        logging.getLogger("compass").info("startup failed", exc_info=True)     # the traceback, for the log
+        return _cannot_open(db_path, exc, dialog)
     url = f"http://{HOST}:{app.port}/"
     if managed:
         instance.write_port(app.port)

@@ -434,5 +434,159 @@ class HostileInputTests(unittest.TestCase):
         self.assertEqual(icsio.MAX_DESCRIPTION, 20_000)
 
 
+def vevents(*events):
+    body = "".join(f"BEGIN:VEVENT{CRLF}{e}{CRLF}END:VEVENT{CRLF}" for e in events)
+    return f"BEGIN:VCALENDAR{CRLF}VERSION:2.0{CRLF}{body}END:VCALENDAR{CRLF}"
+
+
+def plan(text, existing=None):
+    return icsio.plan_import(icsio.parse_ics(text), [mk_course(1, "ICSX 100")], existing or {})
+
+
+class ExportIdTests(unittest.TestCase):
+    def test_uids_are_built_from_the_keys_of_this_database(self):
+        data = mk_data(tasks=[mk_task(3, due="2026-10-23T23:59")],
+                       events=[mk_event(12, start="2026-10-20T10:00", end="2026-10-20T11:00")],
+                       assessments=[mk_assessment(5, 1)], courses=[mk_course(1)])
+        data["export_keys"] = {"task": {3: "aaaa"}, "event": {12: "bbbb"}, "assessment": {5: "cccc"}}
+        text = icsio.export_ics(data, NOW)
+        for uid in ("compass-task-aaaa", "compass-event-bbbb-20261020", "compass-assessment-cccc"):
+            self.assertIn(f"UID:{uid}@compass.local", logical_lines(text))
+
+
+def vtimezone(tzid, standard, daylight=None):
+    """A VTIMEZONE block. Each part is (dtstart, from, to, rrule)."""
+    lines = ["BEGIN:VTIMEZONE", f"TZID:{tzid}"]
+    for name, part in (("STANDARD", standard), ("DAYLIGHT", daylight)):
+        if part is None:
+            continue
+        start, before, after, rule = part
+        lines += [f"BEGIN:{name}", f"DTSTART:{start}", f"TZOFFSETFROM:{before}", f"TZOFFSETTO:{after}"]
+        lines += [f"RRULE:{rule}"] if rule else []
+        lines.append(f"END:{name}")
+    return CRLF.join(lines + ["END:VTIMEZONE"])
+
+
+NEW_YORK = vtimezone("America/New_York",
+                     ("16011104T020000", "-0400", "-0500", "FREQ=YEARLY;BYDAY=1SU;BYMONTH=11"),
+                     ("16010311T020000", "-0500", "-0400", "FREQ=YEARLY;BYDAY=2SU;BYMONTH=3"))
+SYDNEY = vtimezone("Australia/Sydney",
+                   ("19700405T030000", "+1100", "+1000", "FREQ=YEARLY;BYMONTH=4;BYDAY=1SU"),
+                   ("19701004T020000", "+1000", "+1100", "FREQ=YEARLY;BYMONTH=10;BYDAY=1SU"))
+
+
+class TimeZoneTests(unittest.TestCase):
+    """The tests run at UTC+3 (tests/support.py)."""
+
+    def starts(self, zone, tzid, *walls, before=True):
+        events = [f"BEGIN:VEVENT{CRLF}UID:{i}@x{CRLF}SUMMARY:ICSX 100 Quiz{CRLF}DTSTART;TZID={tzid}:{wall}{CRLF}END:VEVENT"
+                  for i, wall in enumerate(walls)]
+        blocks = [zone, *events] if before else [*events, zone]
+        text = CRLF.join(["BEGIN:VCALENDAR", *[b for b in blocks if b], "END:VCALENDAR", ""])
+        parsed = icsio.parse_ics(text)
+        return [(e["start"].isoformat(timespec="minutes"), e["zone_unknown"]) for e in parsed]
+
+    def test_both_sides_of_the_spring_and_autumn_changes(self):
+        got = self.starts(NEW_YORK, "America/New_York", "20270313T090000", "20270315T090000",
+                          "20271106T090000", "20271108T090000")
+        self.assertEqual(got, [("2027-03-13T17:00", False), ("2027-03-15T16:00", False),
+                               ("2027-11-06T16:00", False), ("2027-11-08T17:00", False)])
+
+    def test_the_hour_of_the_change_itself(self):
+        got = self.starts(NEW_YORK, "America/New_York", "20270314T013000", "20270314T030000")
+        self.assertEqual(got, [("2027-03-14T09:30", False), ("2027-03-14T10:00", False)])
+
+    def test_a_southern_zone_whose_summer_crosses_the_new_year(self):
+        got = self.starts(SYDNEY, "Australia/Sydney", "20270115T090000", "20270715T090000")
+        self.assertEqual(got, [("2027-01-15T01:00", False), ("2027-07-15T02:00", False)])
+
+    def test_a_zone_without_daylight_saving_under_a_windows_name_listed_last(self):
+        zone = vtimezone("(UTC+01:00) Somewhere, Elsewhere", ("16010101T000000", "+0100", "+0100", ""))
+        got = self.starts(zone, '"(UTC+01:00) Somewhere, Elsewhere"', "20270104T090000", before=False)
+        self.assertEqual(got, [("2027-01-04T11:00", False)])
+
+    def test_a_rule_that_ended_keeps_its_last_change(self):
+        zone = vtimezone("Old/Rule",
+                         ("20001029T020000", "+0300", "+0200", "FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU;UNTIL=20101031T000000Z"),
+                         ("20000326T020000", "+0200", "+0300", "FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU;UNTIL=20100328T000000Z"))
+        self.assertEqual(self.starts(zone, "Old/Rule", "20270715T090000"), [("2027-07-15T10:00", False)])
+
+    def test_the_end_time_and_a_duration_follow_the_start(self):
+        text = CRLF.join(["BEGIN:VCALENDAR", NEW_YORK, "BEGIN:VEVENT", "UID:e@x",
+                          "DTSTART;TZID=America/New_York:20270104T090000",
+                          "DTEND;TZID=America/New_York:20270104T100000", "END:VEVENT", "BEGIN:VEVENT", "UID:d@x",
+                          "DTSTART;TZID=America/New_York:20270104T090000", "DURATION:PT30M", "END:VEVENT",
+                          "END:VCALENDAR", ""])
+        ends = [e["end"].isoformat(timespec="minutes") for e in icsio.parse_ics(text)]
+        self.assertEqual(ends, ["2027-01-04T18:00", "2027-01-04T17:30"])
+
+    def test_what_cannot_be_worked_out_keeps_the_written_time_and_says_so(self):
+        odd = vtimezone("Odd/Zone", ("19700101T000000", "+0100", "+0100", "FREQ=MONTHLY"))
+        broken = vtimezone("Broken/Zone", ("19700101T000000", "+0100", "one", ""))
+        for zone, tzid in ((None, "Nowhere/Known"), (odd, "Odd/Zone"), (broken, "Broken/Zone")):
+            with self.subTest(tzid=tzid):
+                self.assertEqual(self.starts(zone, tzid, "20270104T090000"), [("2027-01-04T09:00", True)])
+
+    def test_the_import_counts_only_what_it_took_in(self):
+        out = plan(vevents("UID:a@x\r\nSUMMARY:ICSX 100 Quiz\r\nDTSTART;TZID=Nowhere/Known:20270104T090000",
+                           "UID:b@x\r\nSUMMARY:Unrelated\r\nDTSTART;TZID=Nowhere/Known:20270104T090000",
+                           "UID:c@x\r\nSUMMARY:ICSX 100 Quiz 2\r\nDTSTART:20270104T090000Z"))
+        self.assertEqual((len(out["creates"]), out["unknown_zone"]), (2, 1))
+
+
+class RepeatingEventTests(unittest.TestCase):
+    MASTER = ("UID:r@x\r\nSUMMARY:ICSX 100 Tutorial\r\nDTSTART:20270104T090000\r\n"
+              "RRULE:FREQ=WEEKLY;COUNT=14")
+    MOVED = "UID:r@x\r\nRECURRENCE-ID:20270111T090000\r\nSUMMARY:ICSX 100 Tutorial\r\nDTSTART:20270112T090000"
+
+    def test_a_series_comes_in_as_one_date_and_is_counted(self):
+        out = plan(vevents(self.MASTER, self.MOVED))
+        self.assertEqual([c["due"] for c in out["creates"]], ["2027-01-04T09:00"])
+        self.assertEqual((out["repeating"], out["changed_instances"], out["skipped"]), (1, 1, 1))
+
+    def test_the_first_date_is_kept_even_when_a_changed_one_is_listed_first(self):
+        out = plan(vevents(self.MOVED, self.MASTER))
+        self.assertEqual([c["due"] for c in out["creates"]], ["2027-01-04T09:00"])
+        self.assertEqual((out["repeating"], out["changed_instances"]), (1, 1))
+
+    def test_instances_without_their_series_also_count_as_repeating(self):
+        second = "UID:r@x\r\nRECURRENCE-ID:20270118T090000\r\nSUMMARY:ICSX 100 Tutorial\r\nDTSTART:20270118T090000"
+        out = plan(vevents(self.MOVED, second))
+        self.assertEqual((len(out["creates"]), out["repeating"], out["changed_instances"]), (1, 1, 1))
+
+    def test_a_cancelled_series_brings_none_of_its_changed_dates(self):
+        out = plan(vevents(self.MOVED, self.MASTER + "\r\nSTATUS:CANCELLED"))
+        self.assertEqual((out["creates"], out["repeating"], out["cancelled"], out["skipped"]), ([], 0, 1, 2))
+
+    def test_a_cancelled_date_of_a_series_is_a_changed_instance(self):
+        out = plan(vevents(self.MASTER, self.MOVED + "\r\nSTATUS:CANCELLED"))
+        self.assertEqual((len(out["creates"]), out["changed_instances"], out["cancelled"]), (1, 1, 0))
+
+    def test_importing_again_still_says_so(self):
+        row = {"id": 4, "title": "ICSX 100 Tutorial", "due": "2027-01-04T09:00",
+               "import_title": "ICSX 100 Tutorial", "import_due": "2027-01-04T09:00"}
+        out = plan(vevents(self.MASTER, self.MOVED), {"r@x": row})
+        self.assertEqual((out["updates"], out["repeating"], out["changed_instances"]), ([], 1, 1))
+
+    def test_a_series_that_matches_no_course_is_listed_once_and_not_counted(self):
+        out = plan(vevents(self.MASTER.replace("ICSX 100 ", ""), self.MOVED.replace("ICSX 100 ", "")))
+        self.assertEqual((len(out["unmatched"]), out["repeating"], out["changed_instances"]), (1, 0, 0))
+
+
+class CancelledEventTests(unittest.TestCase):
+    def test_a_cancelled_event_is_not_imported(self):
+        out = plan(vevents("UID:a@x\r\nSUMMARY:ICSX 100 Exam\r\nSTATUS:CANCELLED\r\nDTSTART:20270201T090000Z",
+                           "UID:b@x\r\nSUMMARY:ICSX 100 Quiz\r\nSTATUS:CONFIRMED\r\nDTSTART:20270201T090000Z"))
+        self.assertEqual([c["uid"] for c in out["creates"]], ["b@x"])
+        self.assertEqual((out["cancelled"], out["skipped"]), (1, 1))
+
+    def test_a_cancellation_does_not_change_what_was_imported_before(self):
+        row = {"id": 4, "title": "ICSX 100 Exam", "due": "2027-02-01T12:00", "import_title": "ICSX 100 Exam",
+               "import_due": "2027-02-01T12:00"}
+        out = plan(vevents("UID:a@x\r\nSUMMARY:ICSX 100 Exam\r\nSTATUS:cancelled\r\nDTSTART:20270301T090000Z"),
+                   {"a@x": row})
+        self.assertEqual((out["updates"], out["remembered"], out["cancelled"]), ([], [], 1))
+
+
 if __name__ == "__main__":
     unittest.main()

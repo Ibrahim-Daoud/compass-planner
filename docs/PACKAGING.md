@@ -10,6 +10,8 @@ in beta: see [macOS (beta)](#macos-beta). Everything up to that section is about
 - Program files: the install folder (read-only resources `web/` and `tools/` sit in its `_internal` folder).
 - Your data: `%LOCALAPPDATA%\Compass` (`compass.db`, `backups\`, `compass.log`, `compass.port`). Uninstalling never
   deletes it. Anyone who already has `~/.compass/compass.db` keeps using that folder; nothing is moved.
+- If Compass cannot start after a double-click (no free port, a first copy that never answers, or data it cannot
+  open) it says why in a message box. A start at sign-in (`--background`) only writes it to `compass.log`.
 - `COMPASS_HOME` overrides the data folder (used by tests and for trying a build safely).
 - `app/paths.py` is the one place that knows these locations.
 
@@ -52,7 +54,7 @@ the next free port up to 8775 and records it in `compass.port`.
 
 Running copies check `https://api.github.com/repos/<GITHUB_REPO>/releases/latest` once a day, show a small
 dismissible "Compass X.Y.Z is available" note with a link to the release page, and never download or install
-anything. It can be switched off with `PUT /api/update {"enabled": false}` (stored in `update_check.json` in the
+anything. Nothing is asked of GitHub until setup is finished (or skipped). It can be switched off with `PUT /api/update {"enabled": false}` (stored in `update_check.json` in the
 data folder).
 
 `.github/workflows/ci.yml` runs both test suites (`python -m unittest discover -s tests`, `node --test tests/web`) on

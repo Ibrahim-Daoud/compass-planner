@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from app import db
 
@@ -27,7 +28,8 @@ class RestoreError(Exception):
 
 
 def snapshot_bytes(db_path) -> bytes:
-    """A consistent copy of the database as bytes, taken with SQLite's online backup (WAL safe)."""
+    """A consistent copy of the database as bytes, taken with SQLite's online backup (WAL safe). The copy is
+    rebuilt (``VACUUM``): a page copy still holds the text of deleted records, and this file gets passed on."""
     fd, tmp = tempfile.mkstemp(suffix=".db", prefix="compass-dl-")
     os.close(fd)
     try:
@@ -36,6 +38,7 @@ def snapshot_bytes(db_path) -> bytes:
             dst = sqlite3.connect(tmp)
             try:
                 src.backup(dst)
+                dst.execute("VACUUM")
             finally:
                 dst.close()
         finally:
@@ -57,7 +60,8 @@ def check_database(path) -> int:
     """Raise ``RestoreError`` unless ``path`` is an intact Compass database this version can read.
     Returns its schema version."""
     try:
-        conn = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
+        # Quoted: in a URI a "#" or "%41" in the path (a user name can hold either) would be read as URI syntax.
+        conn = sqlite3.connect(f"file:{quote(Path(path).as_posix(), safe='/:')}?mode=ro", uri=True)
     except sqlite3.Error:
         raise RestoreError("That file could not be opened.") from None
     try:

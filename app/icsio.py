@@ -2,16 +2,18 @@
 
 Export writes UTC times (converted from local wall time with the computer's zone, daylight
 saving included), CRLF line endings, 75-octet line
-folding, escaped text, stable UIDs and VALARMs derived from ``reminder_leads``.
+folding, escaped text, stable UIDs (from ``db.export_keys``) and VALARMs derived from ``reminder_leads``.
 
 Import parses folded lines, ``DTSTART;VALUE=DATE``, ``TZID=`` parameters and ``Z``
-times. Times with no zone, or with any zone other than UTC, are taken as local time;
-``Z`` and ``UTC`` times are converted to local time. Every importable VEVENT becomes an
-assessment keyed by its UID, so re-importing the same file changes nothing.
+times. ``Z``, ``UTC`` and ``TZID`` times are converted to local time, a ``TZID`` by the rules
+in the file's own ``VTIMEZONE``; one the file cannot answer is kept as written and counted.
+Times with no zone are local. Every importable VEVENT becomes an assessment keyed by its UID,
+so re-importing the same file changes nothing.
 """
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import re
 from datetime import datetime, time, timedelta
@@ -123,6 +125,11 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
     settings = data.get("settings", {})
     courses = {c["id"]: c for c in data.get("courses", [])}
     archived = {i for i, c in courses.items() if c.get("archived")}       # hidden here; their data stays
+    keys = data.get("export_keys") or {}        # db.export_keys; without them (tests) the row number stands in
+
+    def key(kind, row_id):
+        return keys.get(kind, {}).get(row_id, row_id)
+
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", f"PRODID:{PRODID}", "CALSCALE:GREGORIAN",
              "METHOD:PUBLISH", "X-WR-CALNAME:Compass"]
 
@@ -143,7 +150,7 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
                    + [parse_date(e["repeat_until"]) for e in events if e.get("repeat_until")])
         for occ in rc.expand_events(events, first, last, term_end):
             course = courses.get(occ.get("course_id"))
-            uid = f"compass-event-{occ['event_id']}-{occ['date'].replace('-', '')}@{UID_DOMAIN}"
+            uid = f"compass-event-{key('event', occ['event_id'])}-{occ['date'].replace('-', '')}@{UID_DOMAIN}"
             leads = engine.leads_for(settings, engine.lead_key_for_event(occ.get("kind")))
             lines += _vevent(
                 uid, occ["title"], parse_dt(occ["start"]), parse_dt(occ["end"]), now,
@@ -157,7 +164,7 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
             continue
         course = courses.get(a.get("course_id"))
         due = parse_dt(a["due"])
-        uid = a.get("uid") or f"compass-assessment-{a['id']}@{UID_DOMAIN}"
+        uid = a.get("uid") or f"compass-assessment-{key('assessment', a['id'])}@{UID_DOMAIN}"
         desc = " ".join(x for x in (
             f"Weight {a['weight']:g}%." if a.get("weight") is not None else "",
             a.get("notes") or "") if x)
@@ -173,7 +180,7 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
             continue
         course = courses.get(t.get("course_id"))
         due = parse_dt(t["due"])
-        lines += _vevent(f"compass-task-{t['id']}@{UID_DOMAIN}", "Task: " + t["title"], due, due, now,
+        lines += _vevent(f"compass-task-{key('task', t['id'])}@{UID_DOMAIN}", "Task: " + t["title"], due, due, now,
                          description=t.get("notes") or "", transparent=True,
                          categories=course["code"] if course else "",
                          leads=engine.leads_for(settings, "default"))
@@ -213,21 +220,175 @@ def parse_property(line: str):
     return pieces[0].strip().upper(), params, head_value[1]
 
 
-def _parse_time(value: str, params: dict):
-    """-> (local naive datetime, is_date_only). Raises ValueError."""
+# --------------------------------------------------------------------------
+# Time zones: the offset rules a file carries in its own VTIMEZONE blocks
+# --------------------------------------------------------------------------
+
+# Windows has no zone database, and Outlook names its zones in Windows' own words, so the file's rules are the only
+# ones used. Anything they cannot answer is reported, never guessed.
+MAX_OBSERVANCES = 200             # STANDARD / DAYLIGHT parts of one zone
+MAX_RDATES = 400
+_OFFSET = re.compile(r"^([+-])(\d{2})(\d{2})(\d{2})?$")
+_WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")          # as datetime.weekday() counts
+_BYDAY = re.compile(r"^([+-]?\d)?(MO|TU|WE|TH|FR|SA|SU)$")
+_RULE_PARTS = {"FREQ", "INTERVAL", "BYMONTH", "BYDAY", "BYMONTHDAY", "UNTIL", "COUNT", "WKST"}
+
+
+def _naive(value: str) -> datetime:
+    v = value.strip().rstrip("Zz")
+    return datetime.strptime(v, "%Y%m%dT%H%M%S" if len(v) >= 15 else "%Y%m%dT%H%M")
+
+
+def _offset(value: str) -> timedelta:
+    m = _OFFSET.match(value.strip())
+    if not m:
+        raise ValueError("not a UTC offset")
+    sign, hours, minutes, seconds = m.groups()
+    delta = timedelta(hours=int(hours), minutes=int(minutes), seconds=int(seconds or 0))
+    return -delta if sign == "-" else delta
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> datetime:
+    """The ``n``-th such weekday of the month; negative counts from the end."""
+    if n > 0:
+        first = datetime(year, month, 1)
+        day = first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+    else:
+        last = datetime(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+        day = last - timedelta(days=(last.weekday() - weekday) % 7 + 7 * (-n - 1))
+    if day.month != month:
+        raise ValueError("no such day")
+    return day
+
+
+def _rule_onset(rule: dict, start: datetime, year: int) -> datetime | None:
+    """When a yearly ``RRULE`` fires in ``year``."""
+    month = int(rule.get("BYMONTH") or start.month)
+    by_day, by_monthday = rule.get("BYDAY"), rule.get("BYMONTHDAY")
+    if by_day:
+        m = _BYDAY.match(by_day)
+        if not m:
+            raise ValueError("unsupported BYDAY")
+        weekday = _WEEKDAYS.index(m.group(2))
+        if m.group(1):
+            day = _nth_weekday(year, month, weekday, int(m.group(1)))
+        else:                       # "the Sunday among these days of the month"
+            days = [datetime(year, month, int(d)) for d in (by_monthday or "").split(",")]
+            day = next((d for d in days if d.weekday() == weekday), None)
+            if day is None:
+                return None
+    else:
+        day = datetime(year, month, int(by_monthday or start.day))
+    return day.replace(hour=start.hour, minute=start.minute, second=start.second)
+
+
+def _onsets(part: dict, wall: datetime) -> list[datetime]:
+    """The moments at which one STANDARD / DAYLIGHT part takes over, enough of them to answer for any time in
+    ``wall``'s year. Raises ValueError for rules that are not understood."""
+    start = _naive(part["DTSTART"])
+    found = [start]
+    for value in part.get("RDATE", []):
+        found.append(_naive(value))
+    if "RRULE" in part:
+        rule = dict(piece.split("=", 1) for piece in part["RRULE"].upper().split(";") if piece)
+        if set(rule) - _RULE_PARTS or rule.get("FREQ") != "YEARLY" or rule.get("INTERVAL", "1") != "1":
+            raise ValueError("unsupported rule")
+        years = {wall.year, wall.year - 1}
+        until = _naive(rule["UNTIL"]) if "T" in rule.get("UNTIL", "") else None
+        if rule.get("UNTIL") and until is None:
+            until = datetime.strptime(rule["UNTIL"][:8], "%Y%m%d").replace(hour=23, minute=59)
+        if until is not None:
+            years |= {until.year, until.year - 1}
+        count = int(rule["COUNT"]) if "COUNT" in rule else None
+        if count is not None:
+            years |= {start.year + count - 1, start.year + count - 2}
+        for year in years:
+            if year < start.year or year > wall.year or (count is not None and year >= start.year + count):
+                continue
+            onset = _rule_onset(rule, start, year)
+            if onset is None or onset < start:
+                continue
+            if until is not None:
+                in_utc = rule["UNTIL"].endswith("Z")
+                if (onset - _offset(part["TZOFFSETFROM"]) if in_utc else onset) > until:
+                    continue
+            found.append(onset)
+    return found
+
+
+def _changes(parts: list[dict], year: int):
+    """``(onsets, offsets, offset before them)`` of a zone, sorted, for times in ``year``; None if unreadable."""
+    if not parts or len(parts) > MAX_OBSERVANCES or sum(len(p.get("RDATE", [])) for p in parts) > MAX_RDATES:
+        return None
+    try:
+        end = datetime(year, 12, 31, 23, 59, 59)
+        found = []
+        for part in parts:
+            after = _offset(part["TZOFFSETTO"])
+            found += [(onset, after) for onset in _onsets(part, end)]
+        found.sort(key=lambda change: change[0])
+        before = _offset(min(parts, key=lambda p: _naive(p["DTSTART"]))["TZOFFSETFROM"])
+        return [onset for onset, _ in found], [after for _, after in found], before
+    except (KeyError, ValueError, OverflowError):
+        return None
+
+
+def zone_offset(zones: dict, tzid: str, wall: datetime) -> timedelta | None:
+    """The offset from UTC in force at ``wall`` in the zone ``tzid`` of the file, or None when its rules cannot
+    answer. ``zones`` is ``{TZID: {"parts": [...], "years": {}}}``; a year is worked out once."""
+    zone = zones.get(tzid)
+    if zone is None:
+        return None
+    if wall.year not in zone["years"]:
+        zone["years"][wall.year] = _changes(zone["parts"], wall.year)
+    changes = zone["years"][wall.year]
+    if changes is None:
+        return None
+    onsets, offsets, before = changes
+    index = bisect.bisect_right(onsets, wall)
+    return offsets[index - 1] if index else before
+
+
+def _parse_time(value: str, params: dict, zones: dict | None = None):
+    """-> (local naive datetime, is_date_only, zone_unknown). Raises ValueError. ``zones`` as ``zone_offset``;
+    ``zone_unknown`` says the time named a zone that could not be worked out and was kept as written."""
     v = value.strip()
     if params.get("VALUE", "").upper() == "DATE" or (len(v) == 8 and v.isdigit()):
-        return rc.check_year(datetime.strptime(v[:8], "%Y%m%d")), True
+        return rc.check_year(datetime.strptime(v[:8], "%Y%m%d")), True, False
     utc = v.endswith(("Z", "z"))
-    v = v.rstrip("Zz")
-    fmt = "%Y%m%dT%H%M%S" if len(v) >= 15 else "%Y%m%dT%H%M"
-    parsed = datetime.strptime(v, fmt)
-    if utc or params.get("TZID", "").upper() in UTC_ZONES:
-        try:
+    parsed = _naive(v)
+    tzid = params.get("TZID", "")
+    unknown = False
+    try:
+        if utc or tzid.upper() in UTC_ZONES:
             parsed = localtime.from_utc(parsed)
-        except OverflowError:
-            raise ValueError("date out of range") from None
-    return rc.check_year(parsed), False
+        elif tzid:
+            offset = zone_offset(zones or {}, tzid, parsed)
+            if offset is None:
+                unknown = True
+            else:
+                parsed = localtime.from_utc(parsed - offset)
+    except OverflowError:
+        raise ValueError("date out of range") from None
+    return rc.check_year(parsed), False, unknown
+
+
+def _finish_event(event: dict, zones: dict) -> None:
+    """Read the times once every VTIMEZONE of the file is known (they may come after the events)."""
+    start, end, duration = event.pop("_start"), event.pop("_end"), event.pop("_duration")
+    if start is not None:
+        try:
+            event["start"], event["all_day"], event["zone_unknown"] = _parse_time(*start, zones)
+        except ValueError:
+            event["start"] = None
+    if end is not None:
+        try:
+            value, date_only, _ = _parse_time(*end, zones)
+            event["end"] = value - timedelta(days=1) if date_only else value
+        except (ValueError, OverflowError):
+            pass
+    if event["end"] is None and event["start"] is not None and duration is not None:
+        event["end"] = event["start"] + duration
 
 
 MAX_DESCRIPTION = 20_000          # characters of an imported description that are looked at (notes keep 500)
@@ -247,11 +408,14 @@ def _parse_duration(value: str) -> timedelta | None:
 
 def parse_ics(text: str) -> list[dict]:
     """Parse VEVENTs. Each result has uid, summary, description, location, categories
-    (list), start, end (local naive datetimes; end may be None) and all_day.
-    ``start`` is None when DTSTART is missing or unreadable."""
+    (list), start, end (local naive datetimes; end may be None), all_day, cancelled, repeats,
+    instance and zone_unknown. ``start`` is None when DTSTART is missing or unreadable."""
     events: list[dict] = []
     current: dict | None = None
     alarm_depth = 0
+    zones: dict[str, dict] = {}
+    zone: dict | None = None             # the VTIMEZONE being read, and its STANDARD / DAYLIGHT part
+    part: dict | None = None
     for line in unfold(text):
         prop = parse_property(line)
         if prop is None:
@@ -262,22 +426,37 @@ def parse_ics(text: str) -> list[dict]:
             if kind == "VEVENT":
                 current = {"uid": "", "summary": "", "description": "", "location": "",
                            "categories": [], "start": None, "end": None, "all_day": False,
-                           "_duration": None}
+                           "cancelled": False, "repeats": False, "instance": False, "zone_unknown": False,
+                           "_start": None, "_end": None, "_duration": None}
             elif current is not None and kind == "VALARM":
                 alarm_depth += 1
+            elif current is None and kind == "VTIMEZONE":
+                zone = {"tzid": "", "parts": []}
+            elif zone is not None and kind in ("STANDARD", "DAYLIGHT"):
+                part = {}
             continue
         if name == "END":
             kind = value.strip().upper()
             if kind == "VALARM" and alarm_depth:
                 alarm_depth -= 1
             elif kind == "VEVENT" and current is not None:
-                if current["end"] is None and current["start"] is not None:
-                    dur = current.pop("_duration")
-                    if dur is not None:
-                        current["end"] = current["start"] + dur
-                current.pop("_duration", None)
                 events.append(current)
                 current = None
+            elif kind == "VTIMEZONE" and zone is not None:
+                zones[zone["tzid"]] = {"parts": zone["parts"], "years": {}}
+                zone = part = None
+            elif kind in ("STANDARD", "DAYLIGHT") and zone is not None and part is not None:
+                zone["parts"].append(part)
+                part = None
+            continue
+        if zone is not None:
+            if part is None:
+                if name == "TZID":
+                    zone["tzid"] = unescape_text(value).strip()
+            elif name == "RDATE":
+                part.setdefault("RDATE", []).extend(value.split(","))
+            else:
+                part[name] = value.strip()
             continue
         if current is None or alarm_depth:
             continue
@@ -293,18 +472,19 @@ def parse_ics(text: str) -> list[dict]:
             current["categories"] += [unescape_text(c).strip()
                                       for c in _split_unquoted(value, ",") if c.strip()]
         elif name == "DTSTART":
-            try:
-                current["start"], current["all_day"] = _parse_time(value, params)
-            except ValueError:
-                current["start"] = None
+            current["_start"] = (value, params)
         elif name == "DTEND":
-            try:
-                end, date_only = _parse_time(value, params)
-                current["end"] = end - timedelta(days=1) if date_only else end
-            except (ValueError, OverflowError):
-                pass
+            current["_end"] = (value, params)
+        elif name == "STATUS":
+            current["cancelled"] = value.strip().upper() == "CANCELLED"
+        elif name in ("RRULE", "RDATE"):
+            current["repeats"] = True
+        elif name == "RECURRENCE-ID":
+            current["instance"] = True
         elif name == "DURATION":
             current["_duration"] = _parse_duration(value)
+    for event in events:
+        _finish_event(event, zones)
     return events
 
 
@@ -410,20 +590,42 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
 
     Returns ``{creates: [assessment dicts], updates: [(assessment_id, fields)],
     remembered: [(assessment_id, {import_title?, import_due?})], skipped: int,
-    unmatched: [{uid, summary, due}]}``. ``remembered`` are the new "last imported" markers. Events that are Compass's own
+    unmatched: [{uid, summary, due}], own: int, cancelled: int, repeating: int, changed_instances: int, unknown_zone: int}``.
+    ``own`` (a Compass export) and ``cancelled`` (``STATUS:CANCELLED``) count some of the skipped items.
+    ``repeating`` counts the series that came in as one date, ``changed_instances`` their changed dates left out.
+    ``unknown_zone`` counts the items taken in with a time that could not be converted. ``remembered`` are the new "last imported" markers. Events that are Compass's own
     export, "opens" markers, have no start, or are already up to date are skipped.
     """
     creates, updates, unmatched, remembered = [], [], [], []
-    skipped = 0
+    skipped = own = cancelled = 0
     seen: set[str] = set()
+    came_in: set[str] = set()                 # UIDs that are (or already were) an assessment
+    repeating: set[str] = set()
+    changed_instances = unknown_zone = 0
     default_course = next((c for c in courses if c["id"] == default_course_id), None)
 
-    for ev in events:
+    # A repeating event is not expanded: the first date of the series stands for it, wherever the file lists the
+    # changed instances (RECURRENCE-ID), so those are looked at last.
+    for ev in sorted(events, key=lambda e: e["instance"]):
         if ev.get("start") is None:
             skipped += 1
             continue
         uid = ev.get("uid") or _synthetic_uid(ev)
-        if uid.endswith("@" + UID_DOMAIN) or uid in seen or is_opening_event(ev["summary"]):
+        if uid.endswith("@" + UID_DOMAIN):
+            skipped, own = skipped + 1, own + 1
+            continue
+        if uid in seen:
+            skipped += 1
+            if ev["instance"] and uid in came_in:
+                repeating.add(uid)
+                changed_instances += 1
+            continue
+        if ev["cancelled"]:                 # nothing to add, and nothing already here is removed
+            skipped, cancelled = skipped + 1, cancelled + 1
+            if not ev["instance"]:          # the whole event or series: its changed dates go with it
+                seen.add(uid)
+            continue
+        if is_opening_event(ev["summary"]):
             skipped += 1
             continue
         seen.add(uid)
@@ -433,6 +635,10 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
 
         existing = existing_by_uid.get(uid)
         if existing is not None:
+            came_in.add(uid)
+            unknown_zone += ev["zone_unknown"]
+            if ev["repeats"]:
+                repeating.add(uid)
             # A field is updated only when the calendar's value differs from the one seen at
             # the last import: a title or due date the user edited by hand is left alone.
             # The "last seen" markers always follow the calendar.
@@ -458,8 +664,14 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
         if course is None:
             unmatched.append({"uid": uid, "summary": ev["summary"], "due": due})
             continue
+        came_in.add(uid)
+        unknown_zone += ev["zone_unknown"]
+        if ev["repeats"]:
+            repeating.add(uid)
         notes = _strip_html(ev["description"])[:500]
         creates.append({"course_id": course["id"], "type": guess_type(title), "title": title,
                         "due": due, "uid": uid, "notes": notes})
     return {"creates": creates, "updates": updates, "skipped": skipped, "unmatched": unmatched,
-            "remembered": remembered}
+            "remembered": remembered, "own": own, "cancelled": cancelled,
+            "repeating": len(repeating), "changed_instances": changed_instances,
+            "unknown_zone": unknown_zone}

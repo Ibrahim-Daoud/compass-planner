@@ -16,8 +16,9 @@ import {
 import * as A from '../alertskit.js';
 import { modulesOf, MODULE_LABELS } from '../modulekit.js';
 import { navigate } from '../app.js';
-import { blankRows, blankRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, termEndProblem } from '../setupcourses.js';
+import { blankRows, blankRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, termEndProblem, doneScreen } from '../setupcourses.js';
 import { roleOf, rolePatch, stepsFor, presetFor, words, isStudyKind, welcomeText } from '../rolekit.js';
+import { wizardImportMessage } from '../icskit.js';
 import { roleQuestion, classesFrom, termStep, containersStep, routinesStep, officeHours, clearRow } from '../setupsteps.js';
 
 const TITLES = {
@@ -295,8 +296,8 @@ export async function render(root, ctx) {
           if (file) {
             const res = await api.post('import/ics', { text: await file.text() });
             store.emit('assessments');
-            const n = (res.created || 0) + (res.updated || 0);
-            toast(`Calendar imported: ${n} item${n === 1 ? '' : 's'}.`, { tone: 'success' });
+            const { text, tone } = wizardImportMessage(res);
+            toast(text, { tone, timeout: tone === 'success' ? undefined : 0 });      // a warning stays until closed
           }
         },
       }));
@@ -457,16 +458,14 @@ export async function render(root, ctx) {
     finish();
     const name = (draft.profile_name || '').trim();
     const { container, containers, page } = say();
-    const empty = `Compass is empty until you add your ${containers}, which takes a few minutes.`;
     const first = {
       student: 'Code, title, and when its lectures meet. Everything else follows from that.',
       instructor: 'Code, title, and when its classes meet. Everything else follows from that.',
       other: 'A short name and a title. Its tasks and weekly sessions hang off it.',
     }[draft.role];
-    // A student reads what setup always said; the other roles are told when there is already something to open.
-    const added = draft.role !== 'student' && store.courses().length > 0;
+    const { added, lead } = doneScreen({ name, count: store.courses().length, containers });
     return shell(stepOf('done'),
-      added ? `That is everything${name ? `, ${name}` : ''}.` : name ? `That is everything, ${name}. ${empty}` : `That is everything. ${empty}`,
+      lead,
       h('div.setup-next',
         h('div.setup-next-item',
           icon('book', { size: 20 }),

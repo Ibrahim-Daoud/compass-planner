@@ -320,7 +320,10 @@ def h_health(rq):
 
 @route("GET", r"/api/update")
 def h_update(rq):
-    """``{current, latest, url, available, enabled}``: is a newer release out? Only tells; never installs."""
+    """``{current, latest, url, available, enabled}``: is a newer release out? Only tells; never installs. Nothing
+    is asked of GitHub until setup is finished, so the person has had the chance to read about it and turn it off."""
+    if not db.get_settings(rq.conn).get("setup_done"):
+        return {"current": VERSION, "latest": None, "url": None, "available": False, "enabled": updates.enabled()}
     out = updates.check()
     return {k: out[k] for k in ("current", "latest", "url", "available", "enabled")}
 
@@ -818,7 +821,9 @@ def h_export_ics(rq):
     scope = rq.query.get("scope", "all")
     if scope not in ("all", "academic"):
         raise ApiError(400, "scope: must be all or academic")
-    text = icsio.export_ics(db.load_data(rq.conn), rq.now, scope)
+    data = db.load_data(rq.conn)
+    data["export_keys"] = db.export_keys(rq.conn)
+    text = icsio.export_ics(data, rq.now, scope)
     name = f"compass-{scope}-{rq.now.strftime('%Y%m%d')}.ics"
     return Response(200, text.encode("utf-8"), "text/calendar; charset=utf-8",
                     {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
@@ -846,15 +851,22 @@ def h_import_ics(rq):
     courses = db.select_rows(rq.conn, "courses")
     existing = {a["uid"]: a for a in db.select_rows(rq.conn, "assessments") if a["uid"]}
     plan = icsio.plan_import(icsio.parse_ics(text), courses, existing, default_course)
+    past = 0
     for fields in plan["creates"]:
-        row = db.insert_row(rq.conn, "assessments", fields, rq.now)
+        over = engine.exam_end(fields) < rq.now
+        past += over
+        # Nothing to prepare for an exam that is over; a past assignment may still have to be handed in.
+        row = db.insert_row(rq.conn, "assessments", fields, rq.now,
+                            linked_task=not over or fields["type"] in engine.SUBMISSION_TYPES)
         _remember_import(rq, row["id"], title=fields["title"], due=fields["due"])
     for assessment_id, fields in plan["updates"]:
         db.update_row(rq.conn, "assessments", assessment_id, fields, rq.now)
     for assessment_id, marks in plan["remembered"]:
         _remember_import(rq, assessment_id, title=marks.get("import_title"), due=marks.get("import_due"))
     return {"created": len(plan["creates"]), "updated": len(plan["updates"]),
-            "skipped": plan["skipped"], "unmatched": plan["unmatched"]}
+            "skipped": plan["skipped"], "unmatched": plan["unmatched"],
+            "own": plan["own"], "cancelled": plan["cancelled"], "repeating": plan["repeating"],
+            "changed_instances": plan["changed_instances"], "unknown_zone": plan["unknown_zone"], "past": past}
 
 
 # --------------------------------------------------------------------------

@@ -89,7 +89,8 @@ jobs:
           $files = Get-ChildItem dist -Filter "Compass-Setup-*" | ForEach-Object { $_.FullName }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title "Compass $($tag.TrimStart('v'))" --generate-notes
+            $notes = "Windows: under Assets, download Compass-Setup-$($tag.TrimStart('v')).exe and open it. If Windows warns about an unknown publisher, choose More info, then Run anyway. The Source code files are not needed."
+            gh release create $tag --title "Compass $($tag.TrimStart('v'))" --notes $notes --generate-notes
           }
           gh release upload $tag $files --clobber
 

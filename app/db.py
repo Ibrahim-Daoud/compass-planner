@@ -693,6 +693,30 @@ def _migration_14(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE courses ADD COLUMN term TEXT NOT NULL DEFAULT ''")
 
 
+#: What a calendar export names each record by, and the table it lives in.
+EXPORT_KINDS = (("event", "events"), ("assessment", "assessments"), ("task", "tasks"))
+
+
+def _migration_15(conn: sqlite3.Connection) -> None:
+    """``export_keys``: the random name a record goes by in a calendar export. Row numbers are given out again after a
+    delete and are the same on every computer, so they cannot be it. No row is changed. Not in ``TABLES``, so older
+    backups still pass the check before they are upgraded; no trigger, because a Compass file holds no code."""
+    conn.execute("CREATE TABLE IF NOT EXISTS export_keys (kind TEXT NOT NULL, row_id INTEGER NOT NULL, "
+                 "key TEXT NOT NULL, PRIMARY KEY (kind, row_id))")
+
+
+def _new_record(conn: sqlite3.Connection, table_name: str, row_id) -> None:
+    """A row number may have belonged to a deleted record: whoever has it now must not inherit its export name."""
+    for kind, name in EXPORT_KINDS:
+        if name != table_name:
+            continue
+        try:
+            conn.execute("DELETE FROM export_keys WHERE kind = ? AND row_id = ?", (kind, row_id))
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):       # a database still being upgraded has no names to forget
+                raise
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, _migration_1),
     (2, _migration_2),
@@ -708,6 +732,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (12, _migration_12),
     (13, _migration_13),
     (14, _migration_14),
+    (15, _migration_15),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
@@ -979,7 +1004,9 @@ def build_record(name: str, data: dict, now: datetime) -> dict:
     return record
 
 
-def insert_row(conn: sqlite3.Connection, name: str, data: dict, now: datetime) -> dict:
+def insert_row(conn: sqlite3.Connection, name: str, data: dict, now: datetime, *, linked_task: bool = True) -> dict:
+    """Insert one record. ``linked_task=False`` gives a new assessment no preparation task (a past exam from a
+    calendar)."""
     t = table(name)
     record = build_record(name, data, now)
     values = {c.name: _encode(c, record[c.name]) for c in t.cols}
@@ -990,9 +1017,11 @@ def insert_row(conn: sqlite3.Connection, name: str, data: dict, now: datetime) -
     marks = ", ".join("?" for _ in values)
     cur = conn.execute(f"INSERT INTO {t.name} ({cols}) VALUES ({marks})", tuple(values.values()))
     pk_value = cur.lastrowid if t.pk == "id" else record[t.pk]
+    _new_record(conn, t.name, pk_value)
     row = require_row(conn, name, pk_value)
     if name == "assessments":
-        ensure_assessment_task(conn, row, now)
+        if linked_task:
+            ensure_assessment_task(conn, row, now)
         from app import runway          # imported here: runway itself needs this module
         runway.sync_assessment(conn, row["id"], now, manage=True)
     return row
@@ -1086,7 +1115,9 @@ def ensure_assessment_task(conn: sqlite3.Connection, assessment: dict, now: date
     linked = conn.execute(f"SELECT id, status, source FROM tasks WHERE assessment_id = ? AND {NOT_RUNWAY_TASK} "
                           "ORDER BY id", (assessment["id"],)).fetchall()
     if not linked:
-        return _insert_engine_task(conn, assessment, now)
+        task_id = _insert_engine_task(conn, assessment, now)
+        _new_record(conn, "tasks", task_id)         # not inside: a migration inserts before export_keys exists
+        return task_id
     if revive and not any(r["status"] in _FOLLOW_STATUSES for r in linked):
         for r in linked:
             if r["source"] == "engine":
@@ -1122,6 +1153,8 @@ def _follow_assessment(conn: sqlite3.Connection, old: dict, new: dict, now: date
     # Back to upcoming, or a type change into a graded type: reopen/create the task.
     if not engine.assessment_wants_task(old) or not is_study_course(conn, old["course_id"]):
         ensure_assessment_task(conn, new, now, revive=True)
+    elif old["due"] != new["due"] and engine.exam_end(old) < now <= engine.exam_end(new):
+        ensure_assessment_task(conn, new, now)          # moved ahead: a past exam from a calendar was given none
 
     for task in conn.execute(f"SELECT id, title, due, course_id FROM tasks WHERE {open_where}",
                              open_args).fetchall():
@@ -1854,6 +1887,16 @@ def with_exceptions(conn: sqlite3.Connection, events):
     found = event_exceptions(conn, [e["id"] for e in rows])
     out = [dict(e, exceptions=found.get(e["id"], {})) for e in rows]
     return out[0] if single else out
+
+
+def export_keys(conn: sqlite3.Connection) -> dict:
+    """``{kind: {row id: key}}`` for every event, assessment and task, giving a key to each that has none yet."""
+    out = {}
+    for kind, table_name in EXPORT_KINDS:
+        conn.execute(f"INSERT OR IGNORE INTO export_keys (kind, row_id, key) "
+                     f"SELECT ?, id, lower(hex(randomblob(8))) FROM {table_name}", (kind,))
+        out[kind] = dict(conn.execute("SELECT row_id, key FROM export_keys WHERE kind = ?", (kind,)).fetchall())
+    return out
 
 
 def load_data(conn: sqlite3.Connection) -> dict:

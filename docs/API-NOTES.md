@@ -214,7 +214,8 @@ updated in the week.
 Creating an assessment (API or `.ics` import) with `status = "upcoming"`, a `due` and a `type` in
 quiz, exam, midterm, final, assignment, lab_report, project, presentation also creates **one** linked task
 (`source: "engine"`, `assessment_id` set, `category: "academic"`, the assessment's `course_id`, `due` = assessment due,
-`status: "todo"`), so it competes for the Today priority slots. Type `other` gets none.
+`status: "todo"`), so it competes for the Today priority slots. Type `other` gets none, and neither does an exam,
+midterm, final, quiz or presentation that an `.ics` import brings in already over (see `POST /api/import/ics`).
 
 | type | title | kind | estimate_min |
 |---|---|---|---|
@@ -285,8 +286,18 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   falls back to `default`.
   Use `key` to avoid notifying twice. Required classes -> `attendance`, other confirmed events -> `event`.
   `type` for assessments is the lead key: `exam`, `quiz`, `assignment` or `default`.
-- `GET /api/export.ics?scope=all|academic` -> `text/calendar`, attachment. `POST /api/import/ics {text, course_id?}` ->
-  `{created, updated, skipped, unmatched: [{uid, summary, due}]}`. Each VEVENT becomes an assessment keyed by UID; re-importing is a no-op;
+- `GET /api/export.ics?scope=all|academic` -> `text/calendar`, attachment. UIDs are `compass-<kind>-<key>[-date]@compass.local`;
+  the random `key` is made at the first export (table `export_keys`) and never reused after a delete. `POST /api/import/ics {text, course_id?}` ->
+  `{created, updated, skipped, unmatched: [{uid, summary, due}], own, cancelled, repeating, changed_instances, unknown_zone, past}`. `skipped` is the total; `own` (a
+  Compass export) and `cancelled` (`STATUS:CANCELLED`) count some of them. A cancellation adds nothing and removes
+  nothing that an earlier import added. Repeating events are not expanded: a series (`RRULE`, `RDATE`, or
+  several `RECURRENCE-ID` instances under one UID) becomes one assessment on its first date. `repeating` counts those
+  series and `changed_instances` the changed or cancelled dates of them that were left out. A time with a `TZID` is
+  converted by the rules in the file's own `VTIMEZONE` (yearly rules, `RDATE`, daylight saving included); when the file
+  has none, or one that is not understood, the written time is kept and `unknown_zone` counts it. `past` counts the new
+  items that are already over. A past exam, quiz or presentation gets no `Prepare:` task (a past assignment, lab report
+  or project still gets `Finish:`); if the calendar later moves it ahead, the task is created then. Both screens that import (Settings and the setup wizard) word the answer with
+  `web/js/icskit.js`, so what was left out is always said. Each VEVENT becomes an assessment keyed by UID; re-importing is a no-op;
   a known UID updates only `title` / `due`, and only a field whose incoming value differs from the value seen at the
   **last import** (stored in the server-owned `import_title` / `import_due`), so a title or due date edited by hand
   survives a re-import unless the calendar itself changes that field. Skipped: no start (including a year outside
@@ -871,7 +882,7 @@ One fixed command: `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy B
 - **Moodle address.** `app/moodle.py` has no built-in site. `moodle.set_base_url` is called at start-up and when
   `moodle_url` changes; until then Moodle calls fail with 409 "Enter your university's Moodle address in Settings first.".
 - `GET /api/backup/download`: the whole database as one file (`application/octet-stream`, attachment), taken with
-  SQLite's online backup.
+  SQLite's online backup and rebuilt with `VACUUM`, so it carries nothing of records that were deleted.
 - `POST /api/restore`: the raw bytes of a Compass database as the body (up to 128 MB). The file must pass SQLite's
   integrity check, contain the Compass tables and not be from a newer schema, otherwise 400 and nothing changes. A safety
   copy of the current data is written to the backups folder first, the content is copied in through SQLite's backup API

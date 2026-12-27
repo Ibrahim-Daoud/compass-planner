@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from app import dataops, db, icsio, moodle, seed
 from tests import TEST_BASE
@@ -124,6 +125,29 @@ class DataOpsTests(unittest.TestCase):
         copy.write_bytes(data)
         self.assertEqual(self.count(copy), 1)
         self.assertEqual(dataops.check_database(copy), db.SCHEMA_VERSION)
+
+    def test_a_snapshot_holds_nothing_of_a_deleted_record(self):
+        conn = db.connect(self.db_path)
+        with conn:
+            task = db.insert_row(conn, "tasks", {"title": "GONE-TITLE " * 3, "category": "personal",
+                                                 "notes": "GONE-NOTE " * 200}, NOW)
+        with conn:
+            db.delete_row(conn, "tasks", task["id"])
+        conn.close()
+        data = dataops.snapshot_bytes(self.db_path)
+        self.assertNotIn(b"GONE-TITLE", data)
+        self.assertNotIn(b"GONE-NOTE", data)
+
+    def test_restore_works_when_the_temp_folder_has_a_hash_or_percent_in_its_path(self):
+        backup = dataops.snapshot_bytes(self.db_path)
+        for name in ("A#1", "50%41"):
+            with self.subTest(name=name):
+                folder = self.root / name
+                folder.mkdir()
+                with mock.patch.object(dataops.tempfile, "tempdir", str(folder)):
+                    self.assertTrue(dataops.restore(self.db_path, self.backups, backup, NOW)["restored"])
+                self.assertEqual(sorted(p.name for p in self.root.iterdir() if p.name.startswith(("A", "50"))),
+                                 sorted(n for n in ("A#1", "50%41") if (self.root / n).is_dir()))   # no stray file
 
     def test_restore_replaces_data_and_keeps_a_safety_copy(self):
         backup = dataops.snapshot_bytes(self.db_path)

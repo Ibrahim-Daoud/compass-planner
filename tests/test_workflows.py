@@ -56,6 +56,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("run: ./packaging/win-smoke.ps1", release)
         self.assertLess(release.index("./packaging/win-smoke.ps1"), release.index("gh release upload"))
 
+    def test_the_release_page_says_which_file_to_download(self):
+        create = next(line for line in self.jobs["release"].splitlines() if "gh release create" in line)
+        self.assertIn("--notes $notes", create)
+        self.assertIn("--generate-notes", create)
+        self.assertIn('Windows: under Assets, download Compass-Setup-$($tag.TrimStart(\'v\')).exe', self.jobs["release"])
+
 
 if __name__ == "__main__":
     unittest.main()

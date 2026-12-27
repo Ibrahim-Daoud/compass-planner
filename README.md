@@ -19,7 +19,12 @@ on your computer.
    rights.
 4. Open **Compass** from the Start menu. It starts in the background and opens in your browser.
 
-Compass needs Windows 10 or 11 and a current browser. Mac builds are in beta and have not been tested on a real Mac.
+Compass needs Windows 10 or 11 and a current browser.
+
+**Mac (beta, not yet tried by a person on a real Mac):** from the same page, take the `.dmg` ending in `arm64` for Apple
+silicon or `x64` for an Intel Mac. Open it and drag Compass to Applications. The app is not signed, so the first launch
+is blocked: open System Settings > Privacy & Security and press **Open Anyway**. Your data is in
+`~/Library/Application Support/Compass`.
 
 ## First steps
 
@@ -91,7 +96,7 @@ folder afterwards.
     on Windows it is in Credential Manager, and on macOS and Linux it is in a file in the data folder that only your user
     account can read (not encrypted).
   - **Ollama**, on this computer (localhost), if you use Tell Compass.
-  - **A daily check for new releases** on GitHub. It asks for the latest version number and nothing else. Turn it off in
+  - **A daily check for new releases** on GitHub. It asks for the latest version number and nothing else. It starts only after setup is finished or skipped. Turn it off in
     Settings under General.
 - The server listens on `127.0.0.1` only, so other computers cannot reach it.
 - Compass has no sign-in, so while it is running, any program or other user account on the same computer can connect

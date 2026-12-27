@@ -4,6 +4,8 @@ import io
 import json
 import re
 import socket
+import sqlite3
+import sys
 import tempfile
 import threading
 import unittest
@@ -239,6 +241,82 @@ class ManagedLaunchTests(unittest.TestCase):
             self.assertEqual(server.main(["--no-daily-check", "--no-notify"]), 1)
         self.assertIn("No free port", out.getvalue())
         opened.assert_not_called()
+
+
+    def windowless(self):
+        """As the built app: nowhere to print. Returns the stand-in for the message box."""
+        for patch in (mock.patch.object(server, "_attach_log_if_windowless", return_value=True),
+                      mock.patch.object(server.host, "tell_user"), mock.patch("webbrowser.open")):
+            started = patch.start()
+            self.addCleanup(patch.stop)
+            if patch.attribute == "tell_user":
+                told = started
+        return told
+
+    def start(self, *extra):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return server.main(["--no-daily-check", "--no-notify", *extra])
+
+    def block_every_port(self):
+        import socket
+        for p in self.range:
+            s = socket.socket()
+            s.bind(("127.0.0.1", p))
+            s.listen(1)
+            self.addCleanup(s.close)
+
+    def test_no_free_port_is_shown_to_someone_who_double_clicked(self):
+        told = self.windowless()
+        self.block_every_port()
+        self.assertEqual(self.start(), 1)
+        told.assert_called_once()
+        self.assertIn("No free port", told.call_args[0][1])
+
+    def test_a_background_start_shows_no_box(self):
+        told = self.windowless()
+        self.block_every_port()
+        self.assertEqual(self.start("--background"), 1)
+        told.assert_not_called()
+
+    def test_a_first_copy_that_never_answers_is_shown(self):
+        told = self.windowless()
+        with mock.patch.object(server.instance, "acquire", lambda *a: server.instance.Mutex(False)), \
+                mock.patch.object(server.instance, "wait_for_running", return_value=None):
+            self.assertEqual(self.start(), 1)
+        self.assertIn("still starting", told.call_args[0][1])
+
+    def test_data_that_cannot_be_opened_is_shown_with_its_path(self):
+        told = self.windowless()
+        for where, error in ((mock.patch.object(api.App, "startup", side_effect=sqlite3.OperationalError(
+                "attempt to write a readonly database")), "readonly"),
+                             (mock.patch.object(api.App, "startup", side_effect=RuntimeError(
+                                 "Database schema version 99 is newer than this app supports (15).")), "newer"),
+                             (mock.patch.object(server.instance, "ensure_secret",
+                                                side_effect=PermissionError("Access is denied")), "denied")):
+            with self.subTest(error=error), where:
+                told.reset_mock()
+                self.assertEqual(self.start(), 1)
+                told.assert_called_once()
+                self.assertIn(error, told.call_args[0][1])
+                self.assertIn("compass.db", told.call_args[0][1])
+                self.assertFalse((self.home / "compass.port").exists())
+
+
+    @unittest.skipUnless(sys.platform == "win32", "the message box is Windows'")
+    def test_the_box_still_appears_when_the_log_cannot_be_written(self):
+        import ctypes
+        (self.home / "compass.log").mkdir()          # nothing can be written there, as in a read-only folder
+        logger = server.logging.getLogger("compass")
+        before = list(logger.handlers)
+        self.addCleanup(lambda: [logger.removeHandler(h) for h in logger.handlers if h not in before])
+        for target, name in ((server.instance, "ensure_secret"), (api.App, "startup")):
+            with self.subTest(failing=name), \
+                    mock.patch.object(target, name, side_effect=PermissionError("Access is denied")), \
+                    mock.patch.object(ctypes.windll.user32, "MessageBoxW") as box, \
+                    mock.patch.object(server.sys, "stdout", None), mock.patch.object(server.sys, "stderr", None):
+                self.assertEqual(server.main(["--no-daily-check", "--no-notify"]), 1)
+                box.assert_called_once()
+                self.assertIn("could not open its data", box.call_args[0][1])
 
 
 class LogTests(unittest.TestCase):

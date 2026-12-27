@@ -128,6 +128,19 @@ class UpdateApiTests(_Home, ApiCase):
         super().setUp()
         self.use_temp_home()
 
+    def test_nothing_is_asked_of_github_before_setup_is_finished(self):
+        self.ok(self.patch("/api/settings", {"setup_done": False}))
+        with mock.patch.object(updates, "check") as check, mock.patch("urllib.request.urlopen") as opened:
+            out = self.ok(self.get("/api/update"))
+            self.ok(self.request("PUT", "/api/update", {"enabled": True}))
+        check.assert_not_called()
+        opened.assert_not_called()
+        self.assertEqual(out, {"current": VERSION, "latest": None, "url": None, "available": False, "enabled": True})
+        self.ok(self.patch("/api/settings", {"setup_done": True}))
+        with mock.patch.object(updates, "check", return_value=out) as check:
+            self.ok(self.get("/api/update"))
+        check.assert_called_once_with()
+
     def test_get_update_shape(self):
         found = {"current": VERSION, "latest": "9.9.9", "url": "https://example.test/r", "available": True,
                  "enabled": True}

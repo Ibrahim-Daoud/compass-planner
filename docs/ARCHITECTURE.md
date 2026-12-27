@@ -55,6 +55,12 @@ New setting `role`: `student` (default, and what every existing database gets), 
 - No other table change and no row rewrite. New settings use defaults: `role` "student", `hidden_pages` [], `term_name` "", `term_start` "", `past_terms` []. Each needs a validator, or restore drops it.
 - **No new table.** `dataops.REQUIRED_TABLES` comes from `db.TABLES` and is checked before migrating, so a new declared table would make every older backup unrestorable. Anyone adding one later must first freeze that list to the version 1 tables.
 
+**Migration 15** (after 1.0.0):
+
+- `export_keys (kind, row_id, key)`. A calendar export names each record `compass-<kind>-<random key>@compass.local`; row numbers would be given out again after a delete and are the same on every computer. Keys are made at export time and travel with a backup. A new record drops any key left under its number (`db._new_record`, on both insert paths). No trigger: a restored file is refused if it holds code Compass does not create.
+- Created by the migration, not declared in `TABLES`, so older backups still pass the check that runs before they are upgraded.
+- Compass 1.0.0 named records by row number. Those files are still recognised on import (every `@compass.local` UID is). A calendar that already holds such an export shows the same items a second time after importing a newer one.
+
 ## 4. Terms
 
 - `settings.term_end` stays the live end date (about 15 call sites read it). `term_name` and `term_start` describe the current term. `past_terms` is history: `[{name, start, end, closed_at}]`, newest first, at most 60.

@@ -56,8 +56,8 @@ class MigrationThreeTests(unittest.TestCase):
         self.addCleanup(self.conn.close)
 
     def test_the_migration_chain(self):
-        self.assertEqual(db.SCHEMA_VERSION, 14)
-        self.assertEqual([v for v, _ in db.MIGRATIONS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+        self.assertEqual(db.SCHEMA_VERSION, 15)
+        self.assertEqual([v for v, _ in db.MIGRATIONS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
 
     def test_upgrading_a_v2_database_keeps_every_row(self):
         v2_database(self.conn)
@@ -76,7 +76,7 @@ class MigrationThreeTests(unittest.TestCase):
             "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
         for name, sql in old_sql.items():
             self.assertEqual(new_sql[name], sql, name)                         # old tables untouched
-        self.assertEqual(table_names(self.conn), sorted(old_tables + ["assistant_log", "moodle_courses", "moodle_items", "moodle_runs", "event_exceptions", "notifications", "runway"]))
+        self.assertEqual(table_names(self.conn), sorted(old_tables + ["assistant_log", "moodle_courses", "moodle_items", "moodle_runs", "event_exceptions", "notifications", "runway", "export_keys"]))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM assistant_log").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(self.conn.execute("PRAGMA foreign_key_check").fetchall(), [])

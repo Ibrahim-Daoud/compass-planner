@@ -331,6 +331,91 @@ class IcsApiTests2(Helpers):
     def by_uid(self, uid):
         return next(a for a in self.ok(self.get("/api/assessments")) if a["uid"] == uid)
 
+    def linked_tasks(self, uid):
+        return [t["title"] for t in self.ok(self.get(f"/api/tasks?assessment_id={self.by_uid(uid)['id']}"))]
+
+    def test_a_past_exam_gets_no_preparation_task_and_is_counted(self):
+        self.new_course("ICSX 100")
+        out = self.do_import(self.ics(
+            "UID:old@x\r\nSUMMARY:ICSX 100 Final Exam\r\nDTSTART:20240110T060000Z",
+            "UID:sheet@x\r\nSUMMARY:ICSX 100 Assignment 1\r\nDTSTART:20240112T060000Z",
+            "UID:next@x\r\nSUMMARY:ICSX 100 Midterm\r\nDTSTART:20261201T060000Z"))
+        self.assertEqual((out["created"], out["past"]), (3, 2))
+        self.assertEqual(self.linked_tasks("old@x"), [])
+        self.assertEqual(self.linked_tasks("sheet@x"), ["Finish: ICSX 100 Assignment 1"])   # may still be handed in
+        self.assertIn("Prepare: ICSX 100 Midterm", self.linked_tasks("next@x"))
+
+    def test_a_past_exam_that_the_calendar_moves_ahead_gets_its_task(self):
+        self.new_course("ICSX 100")
+        event = "UID:moved@x\r\nSUMMARY:ICSX 100 Final Exam\r\nDTSTART:{}T060000Z"
+        self.do_import(self.ics(event.format("20240110")))
+        self.assertEqual(self.do_import(self.ics(event.format("20261201")))["updated"], 1)
+        self.assertIn("Prepare: ICSX 100 Final Exam", self.linked_tasks("moved@x"))
+
+    def task_uids(self):
+        status, body, _ = self.get("/api/export.ics")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8") if isinstance(body, bytes) else body
+        lines = text.replace("\r\n ", "").split("\r\n")
+        uids, uid = {}, None
+        for line in lines:
+            if line.startswith("UID:"):
+                uid = line[4:]
+            elif line.startswith("SUMMARY:Task: "):
+                uids[line[14:]] = uid
+        return uids
+
+    def add_task(self, title):
+        return self.new_task(title=title, category="personal", due="2027-03-01")
+
+    def test_an_export_id_is_stable_and_never_given_to_another_task(self):
+        first = self.add_task("Zeta first")
+        before = self.task_uids()["Zeta first"]
+        self.assertEqual(self.task_uids()["Zeta first"], before)
+        self.ok(self.delete(f"/api/tasks/{first['id']}"))
+        second = self.add_task("Zeta second")
+        self.assertEqual(second["id"], first["id"])               # SQLite gives the number out again
+        after = self.task_uids()["Zeta second"]
+        self.assertNotEqual(after, before)
+        self.assertTrue(after.startswith("compass-task-") and after.endswith("@compass.local"), after)
+
+    def event_uid(self, title):
+        status, body, _ = self.get("/api/export.ics")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8") if isinstance(body, bytes) else body
+        for block in text.replace("\r\n ", "").split("BEGIN:VEVENT")[1:]:
+            if f"SUMMARY:{title}\r\n" in block:
+                return block.split("UID:")[1].split("\r\n")[0]
+        self.fail(f"{title} is not in the export")
+
+    def test_a_record_deleted_with_its_course_does_not_hand_on_its_export_id(self):
+        def lecture(course):
+            return self.ok(self.post("/api/events", {"title": "Zeta lecture", "kind": "lecture",
+                                                     "course_id": course["id"], "start": "2026-10-20T09:00",
+                                                     "end": "2026-10-20T10:00"}), 201)
+        course = self.new_course("ICSX 100")
+        first = lecture(course)
+        before = self.event_uid("Zeta lecture")
+        self.ok(self.delete(f"/api/courses/{course['id']}?force=1"))
+        second = lecture(self.new_course("ICSX 101"))
+        self.assertEqual(second["id"], first["id"])
+        self.assertNotEqual(self.event_uid("Zeta lecture"), before)
+
+    def test_a_task_made_for_an_assessment_does_not_inherit_an_export_id(self):
+        old = self.add_task("Zeta old")
+        before = self.task_uids()["Zeta old"]
+        self.ok(self.delete(f"/api/tasks/{old['id']}"))
+        course = self.new_course("ICSX 100")
+        self.new_assessment(course, title="Zeta essay", type="assignment")
+        self.assertEqual(self.ok(self.get(f"/api/tasks/{old['id']}"))["title"], "Finish: Zeta essay")
+        self.assertNotEqual(self.task_uids()["Finish: Zeta essay"], before)
+
+    def test_the_result_counts_items_from_a_compass_export(self):
+        self.new_course("ICSX 100")
+        out = self.do_import(self.ics("UID:compass-task-1@compass.local\r\nSUMMARY:ICSX 100 Essay\r\nDTSTART:20261101T060000Z",
+                                      "UID:a@moodle\r\nSUMMARY:ICSX 100 Quiz\r\nDTSTART:20261101T060000Z"))
+        self.assertEqual((out["created"], out["skipped"], out["own"]), (1, 1, 1))
+
     def test_reimport_keeps_manual_edits_but_follows_the_calendar(self):
         self.new_course("ICSX 100")
         ev = "UID:keep1@moodle\r\nSUMMARY:ICSX 100 Quiz 1 closes\r\nDTSTART:20261101T060000Z"
