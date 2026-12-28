@@ -173,7 +173,7 @@ export async function render(root, ctx) {
     ], course);
     const attendanceForm = buildForm([
       { name: 'absences_baseline', label: 'Absences so far', type: 'number', min: 0, step: 1, hint: 'Before Compass started tracking. Leave empty if unsure.' },
-      { name: 'absence_limit', label: 'Absence limit', type: 'number', min: 0, step: 1, hint: 'From the syllabus (where an attendance warning starts). Some universities call this DN or FA.' },
+      { name: 'absence_limit', label: 'Absence limit (classes you can miss)', type: 'number', min: 0, step: 1, hint: 'From the syllabus (where an attendance warning starts). Some universities call this DN or FA.' },
       { name: 'dn_warnings', label: 'Attendance warnings received', type: 'number', min: 0, step: 1 },
     ], course);
 
@@ -632,7 +632,7 @@ export async function render(root, ctx) {
     return h('div.stack-lg',
       missing.length ? h('div.callout', icon('info'),
         h('div.stack-sm.grow',
-          h('span', `No upcoming deadline recorded for ${missing.map((c) => c.code).join(', ')}. Add what you know, or import the Moodle calendar.`),
+          h('span', `No upcoming deadline recorded for ${missing.map((c) => c.code).join(', ')}. Add what you know, or import a calendar file (.ics) in Settings.`),
           h('div.row',
             button('Add deadline', () => addDeadline(), { size: 'sm', icon: 'plus' }),
             linkButton('Import Moodle .ics', '#/settings?section=data', { size: 'sm', variant: 'ghost' })))) : null,

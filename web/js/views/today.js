@@ -1211,7 +1211,7 @@ export async function render(root, ctx) {
           ui.showAllUpcoming = !ui.showAllUpcoming;
           draw();
         }, { size: 'sm', variant: 'quiet' }) : null)
-        : emptyState({ icon: 'calendar', title: 'Nothing due in the next 7 days', message: isStudent() ? 'If that seems too quiet, import your Moodle calendar in Settings.' : 'Add a due date to a task and it shows here.', compact: true }),
+        : emptyState({ icon: 'calendar', title: 'Nothing due in the next 7 days', message: isStudent() ? 'If that seems too quiet, import a calendar file (.ics) in Settings.' : 'Add a due date to a task and it shows here.', compact: true }),
     });
   }
 

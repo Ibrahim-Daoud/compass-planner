@@ -365,7 +365,9 @@ def _course_for(candidate: dict, courses: list[dict], known: list[int], text: st
     if not known or len(known) > 1:
         if _lecture_lab_pair(own) and mentioned["id"] in known:
             return mentioned, None                  # the source is one Moodle course: the code need not be written
-        if not icsio.match_course([text], [mentioned]):
+        # The pattern comes from the whole course list: it decides whether "Lab" is a course of its own.
+        patterns = icsio.course_patterns([c for c in courses if not c.get("archived")])
+        if not any(c["id"] == mentioned["id"] and p.search(text) for c, p in patterns):
             return mentioned, f"{mentioned['code']} is not written in the message"
     return mentioned, None
 

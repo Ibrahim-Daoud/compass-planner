@@ -2,7 +2,7 @@
 // A session never counts ticks. It stores the start timestamp, the milliseconds spent paused,
 // and the moment a pause began, so the remaining time is always derived from Date.now().
 
-import { addDays } from './dates.js';
+import { addDays, formatDate } from './dates.js';
 
 export const MIN = 60 * 1000;
 export const MIN_MINUTES = 1;
@@ -222,4 +222,12 @@ export function lastDays(rows, today, n = 7) {
     courses.set(key, cur);
   }
   return { total, sessions, days, byCourse: [...courses.values()].sort((a, b) => b.minutes - a.minutes) };
+}
+
+/** Labels for the task picker. A weekly quiz gives several tasks of one name, so those carry their due date. */
+export function taskLabels(tasks) {
+  const names = tasks.map((t) => `${t.title}${t.course_code ? ` · ${t.course_code}` : ''}`);
+  const seen = new Map();
+  for (const name of names) seen.set(name, (seen.get(name) || 0) + 1);
+  return names.map((name, i) => (seen.get(name) > 1 && tasks[i].due ? `${name} · due ${formatDate(tasks[i].due)}` : name));
 }

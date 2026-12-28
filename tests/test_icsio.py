@@ -295,6 +295,20 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(course_of("SW 612 L"), "SW 612 L")
         self.assertEqual(course_of("SW 612"), "SW 612")
 
+    def test_a_lab_is_part_of_the_course_when_there_is_no_lab_course(self):
+        courses = [{"id": 1, "code": "CS 101"}, {"id": 2, "code": "BIO 210"}, {"id": 3, "code": "BIO 210 L"},
+                   {"id": 4, "code": "PHYS 110"}, {"id": 5, "code": "PHYS 110L", "archived": 1}]
+
+        def found(text):
+            course = icsio.match_course([text], courses)
+            return course["code"] if course else None
+
+        for text in ("CS 101 Lab", "CS101 L", "cs 101 lab report", "CS 101 quiz"):
+            self.assertEqual(found(text), "CS 101", text)
+        self.assertEqual(found("PHYS 110 Lab"), "PHYS 110")           # an archived lab course does not count
+        self.assertEqual((found("BIO 210 Lab"), found("BIO 210 quiz")), ("BIO 210 L", "BIO 210"))
+        self.assertIsNone(found("CS 1010 lab"))
+
     def test_no_false_positives(self):
         for text in ("ESW 614", "SW 6140", "NSW614", "Reading week", ""):
             self.assertIsNone(course_of(text), text)

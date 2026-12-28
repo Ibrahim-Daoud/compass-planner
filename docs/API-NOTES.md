@@ -106,7 +106,7 @@ logical days (from `from`'s rollover to the rollover after `to`). Due dates of d
   load: { level: "light"|"normal"|"heavy", reasons: [str] },
   suggestions: { academic: [item<=3], commitment: [item<=3], optional: [item<=3] },
   picks: { academic: pick|null, commitment: pick|null, optional: pick|null },
-  optional_paused: null | "University is demanding today. Optional career work is paused.",
+  optional_paused: null | "Today is demanding. Optional work is paused.",
   mode: "normal"|"mvd", mvd_suggested: bool,
   mvd: { classes: [occurrence (required, confirmed)], academic_session: item+{minutes}|null,
          urgent_commitment: item|null, prepare_tomorrow: item+{label}|null },
@@ -115,7 +115,8 @@ logical days (from `from`'s rollover to the rollover after `to`). Due dates of d
   wrap: { can_stop: bool, done_count, total, bonus: item|null },
   plan: day_plan row | null,
   upcoming: [{source:"assessment"|"task", ref_id, title, due, course_id, course_code, kind, hours_left,
-              weight?, in_progress?, duration_min? | category?}],   // archived courses left out
+              weight?, in_progress?, duration_min? | category?}],   // archived courses left out; the task Compass made for a listed
+                                                             // assessment with the same due is left out too
   past_due_assessments: [{assessment_id, course_id, course_code, title, type, due, weight}],
   risk: [risk item...] }           // same as /api/risk
 ```
@@ -278,7 +279,7 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   interval 0, due today (so a session can show it again). Hard/good/easy: ease floor 1.3, intervals 1, 6, then x ease.
 - Reviews: `GET /api/reviews` (newest first), `GET /api/reviews/<sunday>` (an empty `{id: null, week_start, answers: {}, stop_doing: ""}` if none),
   `PUT /api/reviews/<sunday>` `{answers: {q1..q8}, stop_doing}` (non-Sunday = 400),
-  `GET /api/reviews/<sunday>/prefill` -> `{week_start, week_end, question_facts: {q1: "at_risk_courses", q2: "unresolved", q3: "next_week_deadlines", q4: "research_due", q5: "president_decisions", q6: "delegable", q7: "sleep_proxy", q8: "stats"}, at_risk_courses: {courses: [{course_id, code, level, reasons}], needs_audit: [code]}, unresolved: {dn: [...], missed: [...]}, next_week_deadlines: [top 3], research_due: [...], president_decisions: [...], delegable: {tasks, decisions}, sleep_proxy: {late_sessions, minutes, sessions, sleep_time}, stats: <week stats>}`.
+  `GET /api/reviews/<sunday>/prefill` -> `{week_start, week_end, question_facts: {q1: "at_risk_courses", q2: "unresolved", q3: "next_week_deadlines", q4: "research_due", q5: "president_decisions", q6: "delegable", q7: "sleep_proxy", q8: "stats"}, at_risk_courses: {courses: [{course_id, code, level, reasons}], needs_audit: [code]}, unresolved: {dn: [...], missed: [...]}, next_week_deadlines: [top 3; the task Compass made for a listed assessment, same due, is left out], research_due: [...], president_decisions: [...], delegable: {tasks, decisions}, sleep_proxy: {late_sessions, minutes, sessions, sleep_time}, stats: <week stats>}`.
 - `POST /api/opportunities/<id>/gate` -> `{opportunity_id, verdict: "accept_ok"|"wait"|"decline_recommended", reasons: [str]}` (not persisted).
 - `GET /api/reminders?hours=48` -> flat list sorted by `fire_at`: `{key, source, type: "assessment-kind"|"task"|"attendance"|"event", ref_id, title, due, fire_at, lead_min, fired, course_id, course_code, text}`.
   One entry per (item, lead). Listed while the item is still ahead of now and `fire_at <= now + hours`; `fired` = `fire_at <= now`.
@@ -314,8 +315,8 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
     that daylight saving in the file's zone puts at another local time, is a `move`. With `INTERVAL` over 1 it is one one-off event a date.
     The event keeps the series in `events.source_uid`; a later import leaves it exactly as it is (`classes_kept`), calendar changes
     included. An assessment an earlier version made from the same series stays (`old_single`). A summary with the word "lab" or
-    "laboratory" and no "report" is a lab session: a class of kind `lab`. A lecture code followed by "Lab" still matches only its
-    lab course.
+    "laboratory" and no "report" is a lab session: a class of kind `lab`. A lecture code followed by "Lab" matches its lab
+    course where there is one ("SW 614 L"), and otherwise the course itself (`icsio.course_patterns`).
   - Any other series is one assessment a date. The first keeps the plain UID, later ones are `<UID>#<original date as YYYYMMDD>`.
     A past date that is not already here is not imported (`past_repeats`); a date the calendar dropped that is here stays
     (`cancelled_kept`). `RANGE=THISANDFUTURE` instances are not applied (`changed_instances`).

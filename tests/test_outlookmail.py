@@ -208,6 +208,10 @@ class CheckTests(unittest.TestCase):
         classify = outlookmail.named_courses("SW 614 L Quiz 3", db.select_rows(self.conn, "courses"))
         self.assertEqual(classify, [course_id(self.conn, "SW 614 L")])
 
+    def test_a_lab_without_its_own_course_names_the_course(self):
+        courses = [{"id": 1, "code": "CS 101"}]
+        self.assertEqual(outlookmail.named_courses("CS 101 Lab moved to Friday", courses), [1])
+
     def test_outside_mail_is_not_even_read(self):
         record = self.check(FakeRun([mail(3, address="spam@example.org")]), extract=model(candidate()))
         self.assertEqual((record["read"], record["added"], record["proposals"]), (0, 0, 0))

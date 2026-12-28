@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { h, svg, safeHref } from '../../web/js/ui.js';
+import { h, svg, safeHref, unfinished } from '../../web/js/ui.js';
 
 // Just enough DOM for h() and svg(): it records what they set. Removed again after each use.
 function withDom(fn) {
@@ -45,4 +45,14 @@ test('svg() sets styles the way the content security policy allows (not as a sty
     assert.equal(el.attrs.style, undefined);
     assert.equal(el.attrs.cx, '1');
   });
+});
+
+test('a half typed date or number is reported instead of being saved as empty', () => {
+  const fields = [{ name: 'due', label: 'Due', type: 'datetime' }, { name: 'weight', label: 'Weight', type: 'number' }, { name: 'plan', label: 'Plan for', type: 'date' }];
+  const controls = (bad) => Object.fromEntries(fields.map((f) => [f.name, { validity: { badInput: f.name === bad } }]));
+  assert.equal(unfinished(fields, controls(null)), null);
+  assert.equal(unfinished(fields, controls('due')).message, 'Due needs both a date and a time. Finish it or clear it.');
+  assert.equal(unfinished(fields, controls('weight')).message, 'Weight needs a number. Finish it or clear it.');
+  assert.equal(unfinished(fields, controls('plan')).message, 'Plan for is not complete. Finish it or clear it.');
+  assert.equal(unfinished(fields, controls('due'), { due: { hidden: true } }), null);
 });

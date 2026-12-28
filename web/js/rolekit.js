@@ -1,7 +1,7 @@
 // rolekit.js: what the `role` setting changes. A role chooses wording, visible pages and setup questions; it never
 // forbids anything (container kind chooses behaviour). Pure functions, no DOM.
 
-import { modulesOf, moduleOn, categoryVisible } from './modulekit.js';
+import { modulesOf, moduleOn, categoryVisible, prayerShown } from './modulekit.js';
 
 export const ROLES = ['student', 'instructor', 'other'];
 
@@ -43,7 +43,7 @@ const STUDENT_PHRASES = {
   workCheck: 'My coursework is under control.',
   gateSubtitle: 'Check a new offer against your academics before you say yes.',
   gateIntro: 'New offers are optional until your grades recover. The gate looks at deadlines, hours, academic risk and how well the offer fits your goals.',
-  clashExample: 'e.g. Midterm week, club workshop',
+  clashExample: 'e.g. Midterm week, a family visit',
   courseKind: 'Course',
   demanding: 'university is demanding',
   nameHint: 'Signs the emails you draft to instructors.',
@@ -131,15 +131,14 @@ export function groupName(settings) {
   return roleOf(settings) === 'student' ? 'Academics' : words(settings).mainWork;
 }
 
-// ---------------------------------------------------------------- what follows the modules (a student reads all of it)
+// ---------------------------------------------------------------- what follows the modules
 
 const REVIEW_MODULE = { q4: 'research', q5: 'club' };
 
 /** The weekly review questions for a role. A question about a module that is off stays only if it has an answer. */
 export function reviewQuestions(questions, settings, answers = {}) {
-  if (roleOf(settings) === 'student') return questions;
   const { containers, mainWork } = words(settings);
-  const changed = {
+  const changed = roleOf(settings) === 'student' ? {} : {
     q1: { text: `Which of your ${containers} need attention?`, hint: 'Name them, and what each one needs this week.' },
     q2: { text: 'Were deadlines and promises addressed?', hint: 'What is settled, and what still needs an email or a conversation?' },
     q3: { text: `What are the top 3 ${mainWork.toLowerCase()} tasks for next week?`, hint: 'Three is enough. Put the most important first.' },
@@ -153,19 +152,19 @@ export function reviewQuestions(questions, settings, answers = {}) {
 
 /** What Today says when the commitment lane or the minimum day's commitment has nothing. */
 export function commitmentWords(settings) {
-  const on = ['research', 'club'].filter((name) => roleOf(settings) === 'student' || moduleOn(settings, name)).join(' or ');
+  const on = ['research', 'club'].filter((name) => moduleOn(settings, name)).join(' or ');
   return on
     ? { empty: `No ${on} task is waiting.`, urgent: `No urgent ${on} item today.` }
     : { empty: 'No commitment is waiting.', urgent: 'No urgent commitment today.' };
 }
 
-/** The heading of Today's priority slots and the lanes under it, numbered 1, 2, ... for the other roles. */
+/** The heading of Today's priority slots and the lanes under it, numbered 1, 2, ... */
 export function todayThree(settings, lanes) {
   const student = roleOf(settings) === 'student';
   const first = student ? 'Academics' : words(settings).mainWork;
-  const two = !student && !lanes.some((l) => l.key === 'commitment');
+  const two = !lanes.some((l) => l.key === 'commitment');
   return {
-    lanes: student ? lanes : lanes.map((l, i) => ({ ...l, num: i + 1 })),
+    lanes: lanes.map((l, i) => ({ ...l, num: i + 1 })),
     title: two ? "Today's priorities" : "Today's three",
     hint: two ? `${first} first, then something optional if there is room.`
       : `At most three. ${first} first, then one commitment, then something optional if there is room.`,
@@ -173,9 +172,8 @@ export function todayThree(settings, lanes) {
   };
 }
 
-/** The area filters of Tasks. Other roles lose a section that is off, unless a task or the saved filter uses it. */
+/** The area filters of Tasks. A section that is off is left out, unless a task or the saved filter uses it. */
 export function filterChips(options, settings, tasks, selected) {
-  if (roleOf(settings) === 'student') return options;
   return options.filter((o) => categoryVisible(o.value, settings) || selected.includes(o.value) || tasks.some((t) => t.category === o.value));
 }
 
@@ -184,7 +182,8 @@ export function filterChips(options, settings, tasks, selected) {
 /** The Settings sections of a role. Other keeps Moodle only when an address is set, so it can still be disconnected. */
 export function settingsSections(sections, settings) {
   return sections.filter((s) => s.id !== 'moodle' || roleOf(settings) !== 'other' || !!settings.moodle_url)
-    .map((s) => (s.id === 'term' ? { ...s, label: phrases(settings).termSection } : s));
+    .map((s) => (s.id === 'term' ? { ...s, label: phrases(settings).termSection } : s))
+    .map((s) => (s.id === 'meals' && !prayerShown(settings) ? { ...s, label: 'Meals' } : s));
 }
 
 /** Whether a reminder-lead row is offered: other adds no exams, quizzes or assignments. */
@@ -309,9 +308,6 @@ const OTHER_GATE = [
 /** The label of an "If it slips" choice (or the same phrase inside a score's or the gate's reasons). */
 export function roleReason(text, settings) {
   if (roleOf(settings) === 'student') return text;
-  if (roleOf(settings) === 'other' && /^University is demanding today\./.test(text)) {
-    return 'Today is demanding. Optional career work is paused.';
-  }
   if (roleOf(settings) === 'other') {
     const gate = OTHER_GATE.find(([pattern]) => pattern.test(text));
     if (gate) return text.replace(gate[0], gate[1]);

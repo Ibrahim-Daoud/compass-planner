@@ -625,6 +625,17 @@ export function daysPicker(value = [], onChange, { label = 'Days' } = {}) {
 }
 
 /**
+ * A date or number the browser cannot read yet (say a date without its time) has an empty value, which would be saved
+ * as "none". Returns { field, message } for the first one on screen, or null.
+ */
+export function unfinished(fields, controls, wrappers = {}) {
+  const field = fields.find((f) => controls[f.name]?.validity?.badInput && !wrappers[f.name]?.hidden);
+  if (!field) return null;
+  const what = field.type === 'datetime' ? 'needs both a date and a time' : field.type === 'number' ? 'needs a number' : 'is not complete';
+  return { field, message: `${field.label || field.name} ${what}. Finish it or clear it.` };
+}
+
+/**
  * buildForm(fields, values) -> { el, read(), validate(values), setError(msg), controls }
  * Field definition:
  *   { name, label, type, options, required, hint, placeholder, min, max, step, rows,
@@ -725,6 +736,11 @@ export function buildForm(fields, values = {}) {
   }
 
   function validate(vals) {
+    const half = unfinished(fields, controls, wrappers);
+    if (half) {
+      if (controls[half.field.name].focus) controls[half.field.name].focus();
+      return half.message;
+    }
     for (const f of fields) {
       if (!f.name || !f.required) continue;
       if (wrappers[f.name] && wrappers[f.name].hidden) continue;

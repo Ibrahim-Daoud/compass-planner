@@ -138,7 +138,8 @@ def classify(name: str, address: str, courses: list[dict], domains: list[str] | 
 
 def named_courses(text: str, courses: list[dict]) -> list[int]:
     """The ids of the user's courses whose code is written in ``text`` (``SW 614`` does not match ``SW 614 L``, and the reverse)."""
-    return [c["id"] for c in courses if not c.get("archived") and icsio.course_pattern(c["code"]).search(text)]
+    live = [c for c in courses if not c.get("archived")]
+    return [c["id"] for c, pattern in icsio.course_patterns(live) if pattern.search(text)]
 
 
 def to_message(raw: dict, courses: list[dict], *, skip_moodle: bool, domains: list[str] | None = None,

@@ -220,24 +220,25 @@ export function editFields(op, lists = {}) {
   });
   const date = (required = true) => ({ name: 'date', label: 'Day', type: 'date', required });
   const time = { name: 'time', label: 'Time', type: 'time' };
-  const timeRef = { name: 'time_ref', label: 'Or relative to a prayer', type: 'select', options: TIME_REF_OPTIONS };
+  // `lists.prayer` false: prayer times are not in use, so no time is offered relative to them.
+  const timeRef = lists.prayer === false ? [] : [{ name: 'time_ref', label: 'Or relative to a prayer', type: 'select', options: TIME_REF_OPTIONS }];
   switch (op) {
     case 'add_assessment':
       return [course(true), { name: 'type', label: 'Type', type: 'select', required: true, options: opt(lists.assessmentTypes) },
-        { name: 'title', label: 'Title', type: 'text', required: true, full: true }, date(), time, timeRef,
+        { name: 'title', label: 'Title', type: 'text', required: true, full: true }, date(), time, ...timeRef,
         { name: 'weight', label: 'Weight (%)', type: 'number', min: 0, max: 100, step: 'any' }];
     case 'add_task':
       return [{ name: 'title', label: 'Task', type: 'text', required: true, full: true }, course(false),
-        { name: 'category', label: 'Category', type: 'select', options: opt(lists.categories) }, date(false), time, timeRef,
+        { name: 'category', label: 'Category', type: 'select', options: opt(lists.categories) }, date(false), time, ...timeRef,
         { name: 'estimate_min', label: 'Minutes', type: 'number', min: 1, max: 1440 }];
     case 'add_event':
       return [{ name: 'title', label: 'Title', type: 'text', required: true, full: true }, date(),
-        { name: 'all_day', label: 'All day', type: 'checkbox' }, time, timeRef,
+        { name: 'all_day', label: 'All day', type: 'checkbox' }, time, ...timeRef,
         { name: 'end_time', label: 'Ends', type: 'time' }, { name: 'kind', label: 'Kind', type: 'select', options: opt(lists.eventKinds) }];
     case 'mark_attendance':
       return [{ name: 'status', label: 'Mark', type: 'select', required: true, options: opt(['present', 'absent', 'late', 'excused']) }, date()];
     case 'reschedule':
-      return [date(), time, timeRef];
+      return [date(), time, ...timeRef];
     case 'set_mode':
       return [{ name: 'mode', label: 'Day type', type: 'select', required: true,
         options: [{ value: 'mvd', label: 'Minimum day' }, { value: 'normal', label: 'Normal day' }] }, date(false)];

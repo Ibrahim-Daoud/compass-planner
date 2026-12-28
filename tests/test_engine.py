@@ -271,7 +271,7 @@ class SuggestDayTests(unittest.TestCase):
         out = self.day(data)
         self.assertEqual(out["load"]["level"], "heavy")
         self.assertTrue(any("Quiz 1" in r for r in out["load"]["reasons"]))
-        self.assertEqual(out["optional_paused"], "University is demanding today. Optional career work is paused.")
+        self.assertEqual(out["optional_paused"], "Today is demanding. Optional work is paused.")
         self.assertEqual([i["task"]["id"] for i in out["suggestions"]["optional"]], [2])
         self.assertFalse(any(b["task_id"] == 1 for b in out["blocks"]))
 
@@ -831,6 +831,29 @@ class OnboardingTests(unittest.TestCase):
         stored = engine.default_onboarding()
         stored["dismissed"] = True
         self.assertTrue(engine.onboarding_status(stored, mk_data())["complete"])
+
+
+class OneThingOnceTests(unittest.TestCase):
+    """An assessment and the task made to prepare it are one deadline in the lists, unless their dates differ."""
+
+    def setUp(self):
+        due = "2026-10-21T23:59"
+        self.data = mk_data(
+            courses=[mk_course(1)],
+            assessments=[mk_assessment(1, 1, due=due, title="Lab report", type="lab_report")],
+            tasks=[mk_task(1, course_id=1, assessment_id=1, title="Finish: Lab report", due=due, source="engine"),
+                   mk_task(2, course_id=1, assessment_id=1, title="Draft the report", due="2026-10-20T23:59"),
+                   mk_task(3, course_id=1, assessment_id=1, kind="study", title="Study session", due=due, source="engine"),
+                   mk_task(4, course_id=1, assessment_id=1, title="Hand in the printout", due=due)])   # typed by hand
+
+    def test_next_seven_days_lists_it_once(self):
+        self.assertEqual([i["title"] for i in engine.upcoming_items(NOW, self.data)],
+                         ["Draft the report", "Lab report", "Study session", "Hand in the printout"])
+
+    def test_the_weekly_review_lists_it_once(self):
+        out = engine.review_prefill(NOW.date() - timedelta(days=7), self.data, NOW)
+        self.assertEqual([d["title"] for d in out["next_week_deadlines"]],
+                         ["Draft the report", "Lab report", "Study session"])
 
 
 if __name__ == "__main__":

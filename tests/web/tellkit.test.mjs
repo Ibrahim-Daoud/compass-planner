@@ -273,3 +273,10 @@ test('tellkit: one-day changes refresh the calendar and attendance, and count as
     assert.ok(T.CHANGING_OPS.includes(op), op);
   }
 });
+
+test('editFields: the prayer-relative time is left out when prayer times are not in use', () => {
+  const names = (lists) => T.editFields('add_task', lists).map((f) => f.name);
+  assert.equal(names({ courses: [] }).includes('time_ref'), true);
+  assert.equal(names({ courses: [], prayer: false }).includes('time_ref'), false);
+  assert.equal(T.editFields('reschedule', { prayer: false }).some((f) => f.name === 'time_ref'), false);
+});

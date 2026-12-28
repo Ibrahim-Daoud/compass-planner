@@ -51,6 +51,15 @@ class Case(unittest.TestCase):
         return [dict(r) for r in self.conn.execute(sql)]
 
 
+class CourseForTests(unittest.TestCase):
+    def test_lab_text_does_not_vouch_for_the_lecture_when_the_lab_is_its_own_course(self):
+        courses = [{"id": 1, "code": "SW 614"}, {"id": 2, "code": "SW 614 L"}, {"id": 3, "code": "CS 101"}]
+        course, problem = announce._course_for({"course": "SW 614"}, courses, [], "SW 614 Lab exam on Monday")
+        self.assertEqual((course["id"], problem), (1, "SW 614 is not written in the message"))
+        course, problem = announce._course_for({"course": "CS 101"}, courses, [], "CS 101 Lab exam on Monday")
+        self.assertEqual((course["id"], problem), (3, None))          # no lab course: the lab is part of CS 101
+
+
 class TextTests(unittest.TestCase):
     def test_html_becomes_plain_lines(self):
         self.assertEqual(announce.strip_html("<p>Quiz&nbsp;3 on <b>Monday</b></p><p>Bring ID</p><script>x()</script>"),

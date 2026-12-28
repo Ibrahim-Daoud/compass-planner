@@ -19,6 +19,17 @@ export function moduleOn(settings, name) {
   return !!modulesOf(settings)[name];
 }
 
+/** Prayer times are in use: the module is on, or the daily blocks were switched on before the module existed. */
+export function prayerShown(settings) {
+  return moduleOn(settings, 'prayer') || !!(settings && settings.prayer_blocks);
+}
+
+/** What to save when a module switch changes. Turning prayer times on or off also turns their daily blocks on or off. */
+export function prayerPatch(settings, modules) {
+  if (!!modules.prayer === moduleOn(settings, 'prayer')) return { modules };
+  return { modules, prayer_blocks: !!modules.prayer };
+}
+
 /** Pages the `hidden_pages` setting may hide. Today, Calendar, Tasks and Settings always show. */
 export const HIDEABLE_PAGES = ['triage', 'courses', 'study', 'focus', 'review'];
 

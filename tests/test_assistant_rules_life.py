@@ -235,10 +235,16 @@ class OneDayOfAWeeklyBlockTests(RulesCase):
         self.assertNotIn(self.one("move the Club workshop task to sunday")["op"],
                          ("skip_occurrence", "move_occurrence"))
 
+    def test_the_class_example_uses_a_course_of_this_user_not_somebody_elses(self):
+        self.conn.execute("UPDATE courses SET code = 'BIO ' || (100 + id)")
+        reply = self.parse("I missed class last saturday")["reply"]
+        self.assertIn("I couldn't tell which class", reply)
+        self.assertRegex(reply, r'missed BIO \d+ today')
+
     def test_which_one_says_how_to_answer(self):
         result = self.parse("move it to sunday")
         text = result["question"] or result["reply"] or ""
-        self.assertIn("move the club workshop task to Sunday", text)          # never a bare "Which one?"
+        self.assertIn("move the reading task to Sunday", text)          # never a bare "Which one?"
 
 
 if __name__ == "__main__":

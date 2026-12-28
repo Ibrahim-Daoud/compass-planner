@@ -803,11 +803,13 @@ export async function openEventDialog({ event = null, date = currentDay(), time 
 
   const recurring = editing && event.recurrence === 'weekly';
   const fields = [
-    { name: 'title', label: 'Title', type: 'text', full: true, autofocus: true, placeholder: roleOf(store.get('settings')) === 'student' ? 'e.g. SW 614 Lecture (filled from the course if empty)' : `Title (filled from the ${words(store.get('settings')).container} if empty)` },
+    { name: 'title', label: 'Title', type: 'text', full: true, autofocus: true, placeholder: roleOf(store.get('settings')) === 'student' ? 'e.g. CS 101 Lecture (filled from the course if empty)' : `Title (filled from the ${words(store.get('settings')).container} if empty)` },
     { name: 'kind', label: 'Type', type: 'select', options: eventKinds(EVENT_KINDS, store.get('settings'), values.kind) },
     { name: 'category', label: 'Area', type: 'select', options: visibleCategories(CATEGORIES, store.get('settings'), values.category) },
     { name: 'course_id', label: capital(words(store.get('settings')).container), type: 'select', options: [{ value: '', label: `No ${words(store.get('settings')).container}` }, ...courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.title}` }))], parse: (v) => (v === '' || v == null ? null : Number(v)), show: (v) => COURSE_KINDS.has(v.kind) || v.kind === 'exam' || v.category === 'academic' },
-    { name: 'location', label: 'Room or place', type: 'text', placeholder: 'e.g. S-214' },
+    // An event of kind exam gets reminders only: the countdown and the study sessions come from an assessment.
+    { name: 'exam_note', type: 'heading', label: 'Want a countdown and study sessions?', hint: `Add the exam on the ${words(store.get('settings')).container} page instead (Add assessment). An event here only shows in the calendar and reminds you.`, show: (v) => !editing && v.kind === 'exam' && courses.some((c) => isStudyKind(c.kind)) },
+    { name: 'location', label: 'Room or place', type: 'text', placeholder: 'e.g. Room 12' },
     { name: 'date', label: recurring ? 'Starts on' : 'Date', type: 'date', required: true },
     { name: 'all_day', label: 'All day', type: 'checkbox' },
     { name: 'start_time', label: 'Starts', type: 'time', show: (v) => !v.all_day },

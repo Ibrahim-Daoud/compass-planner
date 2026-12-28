@@ -546,9 +546,9 @@ def parse_ics(text: str) -> list[dict]:
 _CODE = re.compile(r"^([A-Za-z]+)\s*[-_ ]?\s*(\d+)\s*[-_ ]?\s*(L|LAB)?$", re.IGNORECASE)
 
 
-def course_pattern(code: str) -> re.Pattern:
+def course_pattern(code: str, lab_apart: bool = True) -> re.Pattern:
     """Regex that finds a course code in free text: ``SW 614``, ``SW614``, and for labs
-    ``SW 614 L`` / ``SW614L`` / ``SW 614 Lab``. A lecture code never matches its lab."""
+    ``SW 614 L`` / ``SW614L`` / ``SW 614 Lab``. A lecture code never matches its lab, unless ``lab_apart`` is False."""
     m = _CODE.match((code or "").strip())
     if not m:
         words = r"\s*".join(re.escape(w) for w in (code or "").split())
@@ -557,14 +557,25 @@ def course_pattern(code: str) -> re.Pattern:
     base = rf"(?<![A-Za-z0-9]){re.escape(prefix)}[\s\-_]*{number}(?![0-9])"
     if lab:
         return re.compile(base + r"[\s\-_]*(?:L|LABS?)(?![A-Za-z0-9])", re.IGNORECASE)
+    if not lab_apart:
+        return re.compile(base, re.IGNORECASE)
     return re.compile(base + r"(?![\s\-_]*(?:L|LABS?)(?![A-Za-z0-9]))", re.IGNORECASE)
+
+
+def course_patterns(courses: list[dict]) -> list[tuple[dict, re.Pattern]]:
+    """``[(course, pattern)]``. A lab is a course of its own ("SW 614 L") only where the list has one; otherwise
+    "CS 101 Lab" is the CS 101 course, whose lab is one of its class times."""
+    parsed = [(c, _CODE.match((c.get("code") or "").strip())) for c in courses]
+    labs = {(m.group(1).upper(), m.group(2)) for c, m in parsed if m and m.group(3) and not c.get("archived")}
+    return [(c, course_pattern(c["code"], lab_apart=not m or bool(m.group(3)) or (m.group(1).upper(), m.group(2)) in labs))
+            for c, m in parsed]
 
 
 def match_course(fields: list[str], courses: list[dict], crn_field: str = "") -> dict | None:
     """Course whose code appears first in the first field that contains any code.
     ``fields`` are searched in order (categories, summary, description); a CRN in
     ``crn_field`` is a last resort."""
-    candidates = [(c, course_pattern(c["code"])) for c in courses if not c.get("archived")]
+    candidates = course_patterns([c for c in courses if not c.get("archived")])
     for field in fields:
         best = None
         for course, pattern in candidates:

@@ -116,7 +116,7 @@ export async function render(root, ctx) {
     const options = [...names.map((n) => ({ value: n, label: n })), { value: NEW_DECK, label: 'New deck...' }];
     return [
       { name: 'deck_choice', label: 'Deck', type: 'select', options },
-      { name: 'deck_new', label: 'New deck name', type: 'text', placeholder: 'e.g. SW 614 Midterm', show: (v) => v.deck_choice === NEW_DECK },
+      { name: 'deck_new', label: 'New deck name', type: 'text', placeholder: 'e.g. CS 101 Midterm', show: (v) => v.deck_choice === NEW_DECK },
     ].map((f) => ({ ...f, default: f.name === 'deck_choice' ? (current && names.includes(current) ? current : (names[0] || NEW_DECK)) : undefined }));
   }
 
@@ -177,7 +177,7 @@ export async function render(root, ctx) {
       description: 'One card per line, with a vertical bar between the sides: front | back',
       fields: [
         ...deckFields(names, deck),
-        { name: 'text', label: 'Cards', type: 'textarea', rows: 9, required: true, full: true, placeholder: 'What does a PCB store? | Process state, registers, scheduling info\nWhat is a zombie process? | A finished child its parent has not waited for' },
+        { name: 'text', label: 'Cards', type: 'textarea', rows: 9, required: true, full: true, placeholder: 'What is a prime number? | A whole number above 1 with exactly two divisors\nWhat is H2O? | Water' },
       ],
       submitLabel: 'Import',
       size: 'lg',
@@ -347,7 +347,7 @@ export async function render(root, ctx) {
     if (!rows.length) {
       return emptyState({
         icon: 'clipboard', compact: true, title: 'No exams on the list',
-        message: 'Add midterms and finals on a course page, or import the Moodle calendar in Settings.',
+        message: 'Add midterms and finals on a course page, or import a calendar file (.ics) in Settings.',
         action: linkButton('Open courses', '#/courses', { size: 'sm', variant: 'secondary' }),
       });
     }

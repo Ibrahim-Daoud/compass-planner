@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blankRows, blankRow, isEmptyRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, officeRowsToPayloads, routineRowsToPayloads, classesStart, termEndProblem, doneScreen } from '../../web/js/setupcourses.js';
+import { blankRows, blankRow, isEmptyRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, officeRowsToPayloads, routineRowsToPayloads, classesStart, termEndProblem, doneScreen, withTitle } from '../../web/js/setupcourses.js';
 
 test('blank rows are empty and skipped', () => {
   assert.equal(blankRows().length, 3);
@@ -26,12 +26,12 @@ test('problems are reported by row number', () => {
   const { courses, errors } = courseRowsToPayloads([
     { ...blankRow(), title: 'No code' },
     { ...blankRow(), code: 'A', credits: 'x' },
-    { ...blankRow(), code: 'B', credits: '30' },
+    { ...blankRow(), code: 'B', credits: '130' },
     { ...blankRow(), code: 'ok' },
     { ...blankRow(), code: 'OK' },
   ]);
   assert.equal(courses.length, 1);
-  assert.deepEqual(errors, ['Row 1: add a course code', 'Row 2: Credits must be a whole number', 'Row 3: Credits must be 20 or less', 'Row 5: OK is already added']);
+  assert.deepEqual(errors, ['Row 1: add a course code', 'Row 2: Credits must be a number', 'Row 3: Credits must be 120 or less', 'Row 5: OK is already added']);
 });
 
 test('codes already in the app count as duplicates', () => {
@@ -58,6 +58,23 @@ test('exam rows become payloads; a row with no date is skipped', () => {
     { course_id: 1, type: 'final', title: 'CS 101 Final', due: '2027-05-10T09:00' },
     { course_id: 1, type: 'midterm', title: 'CS 101 Midterm', due: '2027-03-01' },
   ]);
+});
+
+test('credits follow any credit system, typed with a point or a comma', () => {
+  const rows = ['7.5', '2,5', '30'].map((credits, i) => ({ ...blankRow(), code: `CS ${i}`, credits }));
+  const { courses, errors } = courseRowsToPayloads(rows);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(courses.map((c) => c.credits), [7.5, 2.5, 30]);
+  assert.deepEqual(courseRowsToPayloads([{ ...blankRow(), code: 'CS 9', credits: '500' }]).errors, ['Row 1: Credits must be 120 or less']);
+  assert.deepEqual(courseRowsToPayloads([{ ...blankRow(), code: 'CS 9', credits: 'six' }]).errors, ['Row 1: Credits must be a number']);
+});
+
+test('an exam date that has already passed is questioned; today is fine', () => {
+  const row = { courseId: 1, code: 'CS 101', type: 'final', label: 'Final', time: '' };
+  const late = examRowsToPayloads([{ ...row, date: '2026-01-15' }], { today: '2026-10-20' });
+  assert.deepEqual(late.exams, []);
+  assert.deepEqual(late.errors, ['CS 101 final: that date has passed. Check the year, or leave it empty if the exam is over']);
+  assert.deepEqual(examRowsToPayloads([{ ...row, date: '2026-10-20' }], { today: '2026-10-20' }).errors, []);
 });
 
 test('a time without a date is reported', () => {
@@ -165,4 +182,10 @@ test('the last setup screen says Compass is empty only when it is', () => {
     { added: false, lead: 'That is everything. Compass is empty until you add your projects, which takes a few minutes.' });
   assert.deepEqual(doneScreen({ name: 'Sam', count: 2, containers: 'courses' }), { added: true, lead: 'That is everything, Sam.' });
   assert.deepEqual(doneScreen({ name: '', count: 1, containers: 'courses' }), { added: true, lead: 'That is everything.' });
+});
+
+test('course form: only the code is needed, the title falls back to it', () => {
+  assert.deepEqual(withTitle({ code: 'CS 101', title: '' }), { code: 'CS 101', title: 'CS 101' });
+  assert.equal(withTitle({ code: 'CS 101', title: null }).title, 'CS 101');
+  assert.equal(withTitle({ code: 'CS 101', title: ' Computing ' }).title, 'Computing');
 });

@@ -111,7 +111,7 @@ RESCHEDULE_HORIZON_DAYS = 45
 RETHINK_AFTER = 3
 HEAVY_CAPACITY_MIN = 120
 EXAM_DEFAULT_MIN = 120          # how long an exam lasts when its duration_min is empty
-OPTIONAL_PAUSED_TEXT = "University is demanding today. Optional career work is paused."
+OPTIONAL_PAUSED_TEXT = "Today is demanding. Optional work is paused."
 
 
 def setting(settings: dict, key: str):
@@ -1022,6 +1022,13 @@ def suggest_day(day: date, now: datetime, data: dict, ctx: dict | None = None) -
     }
 
 
+def _is_its_assessment(task: dict, listed: dict) -> bool:
+    """True for the task Compass made to prepare an assessment the list already shows, with the same date: one
+    deadline, not two. ``listed`` maps assessment id to due. A study session or a task typed by hand stays."""
+    return (task.get("source") == "engine" and task.get("kind") != "study"
+            and task.get("due") == listed.get(task.get("assessment_id"), ""))
+
+
 def upcoming_items(now: datetime, data: dict, days: int = 7, ctx: dict | None = None) -> list[dict]:
     """Assessments and open tasks due within ``days`` days, soonest first."""
     ctx = ctx or build_context(data, now)
@@ -1041,9 +1048,11 @@ def upcoming_items(now: datetime, data: dict, days: int = 7, ctx: dict | None = 
                         "confirmed": int(a.get("confirmed", 1)), "postponed": int(a.get("postponed", 0)),
                         "in_progress": int(running), "duration_min": a.get("duration_min"),
                         "hours_left": max(0.0, round(_hours_between(due, now), 1))})
+    listed = {i["ref_id"]: i["due"] for i in out}
     for t in data.get("tasks", []):
         due = _due_of(t)
-        if _is_open(t) and due is not None and now <= due <= horizon and t.get("course_id") not in archived:
+        if (_is_open(t) and due is not None and now <= due <= horizon and t.get("course_id") not in archived
+                and not _is_its_assessment(t, listed)):
             out.append({"source": "task", "ref_id": t["id"], "title": t["title"],
                         "due": t["due"], "course_id": t.get("course_id"),
                         "course_code": _course_code(ctx, t.get("course_id")),
@@ -1490,8 +1499,10 @@ def review_prefill(week_start_date, data: dict, now: datetime | None = None) -> 
             deadlines.append({"source": "assessment", "ref_id": a["id"], "title": a["title"],
                               "due": a["due"], "course_code": _course_code(ctx, a.get("course_id")),
                               "weight": a.get("weight")})
+    listed = {d["ref_id"]: d["due"] for d in deadlines}
     for t in tasks:
-        if _is_open(t) and t.get("category") == "academic" and _date_in(t.get("due"), nxt_start, nxt_end):
+        if (_is_open(t) and t.get("category") == "academic" and _date_in(t.get("due"), nxt_start, nxt_end)
+                and not _is_its_assessment(t, listed)):
             deadlines.append({"source": "task", "ref_id": t["id"], "title": t["title"],
                               "due": t["due"], "course_code": _course_code(ctx, t.get("course_id")),
                               "weight": None})

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createStore, currentDay } from '../../web/js/store.js';
 import { scoreTask, urgency, whenPhrase } from '../../web/js/scoring.js';
 import { layoutOverlaps } from '../../web/js/overlap.js';
+import { prayerPatch, prayerShown } from '../../web/js/modulekit.js';
 
 test('store: set emits, on/off, signal cleanup, wildcard', () => {
   const s = createStore();
@@ -150,4 +151,17 @@ test('layoutOverlaps puts overlapping items side by side', () => {
   assert.equal(by.c.cols, 2);
   assert.equal(by.d.cols, 1);
   assert.deepEqual(out.map((x) => x.id), ['a', 'b', 'c', 'd']); // input order kept
+});
+
+test('prayer times: the module switch also turns the daily blocks on and off', () => {
+  const settings = (prayer, blocks) => ({ modules: { club: false, career: false, research: false, prayer }, prayer_blocks: blocks });
+  const next = (prayer) => ({ club: false, career: false, research: false, prayer });
+  assert.deepEqual(prayerPatch(settings(false, false), next(true)), { modules: next(true), prayer_blocks: true });
+  assert.deepEqual(prayerPatch(settings(true, true), next(false)), { modules: next(false), prayer_blocks: false });
+  // Nothing flipped: the blocks setting is the user's own and is left alone.
+  assert.deepEqual(prayerPatch(settings(true, false), next(true)), { modules: next(true) });
+  assert.deepEqual(prayerPatch(settings(false, true), next(false)), { modules: next(false) });
+  assert.equal(prayerShown(settings(false, false)), false);
+  assert.equal(prayerShown(settings(true, false)), true);
+  assert.equal(prayerShown(settings(false, true)), true);      // switched on before the module existed
 });

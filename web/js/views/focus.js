@@ -13,6 +13,7 @@ import {
   formDialog, toast, icon, local, plural, details, progressBar, CATEGORIES, categoryLabel,
 } from '../ui.js';
 import { words, roleOf, capital, isStudyKind, phrases } from '../rolekit.js';
+import { visibleCategories } from '../modulekit.js';
 import * as D from '../dates.js';
 import * as F from '../focuscore.js';
 import { completeTask, isOpen } from '../taskkit.js';
@@ -476,16 +477,17 @@ export async function render(root, ctx) {
     const parts = [];
     if (lastResult) parts.push(resultView());
 
+    const labels = F.taskLabels(ui.tasks);
     const taskSel = selectEl(
       [{ value: '', label: ui.tasks.length ? 'Pick a task' : 'No open tasks' },
-        ...ui.tasks.map((t) => ({ value: t.id, label: `${t.title}${t.course_code ? ` · ${t.course_code}` : ''}` }))],
+        ...ui.tasks.map((t, i) => ({ value: t.id, label: labels[i] }))],
       ui.taskId, { 'aria-label': 'Task', disabled: !ui.tasks.length });
     taskSel.addEventListener('change', () => { ui.taskId = taskSel.value; });
     const courseSel = selectEl(
       [{ value: '', label: `Pick a ${container}` }, ...store.courses().map((c) => ({ value: c.id, label: `${c.code} · ${c.title}` }))],
       ui.courseId, { 'aria-label': capital(container) });
     courseSel.addEventListener('change', () => { ui.courseId = courseSel.value; });
-    const catSel = selectEl(CATEGORIES, ui.category, { 'aria-label': 'Area' });
+    const catSel = selectEl(visibleCategories(CATEGORIES, store.get('settings'), ui.category), ui.category, { 'aria-label': 'Area' });
     catSel.addEventListener('change', () => { ui.category = catSel.value; });
 
     const panels = h('div.focus-pick');

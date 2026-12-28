@@ -9,12 +9,12 @@
 // The steps only other roles see are in ../setupsteps.js.
 
 import { api, asList, saveSettings, refreshCourses } from '../api.js';
-import { store } from '../store.js';
+import { store, currentDay } from '../store.js';
 import {
   h, mount, button, linkButton, field, input, switchEl, daysPicker, icon, chip, toast, selectEl,
 } from '../ui.js';
 import * as A from '../alertskit.js';
-import { modulesOf, MODULE_LABELS } from '../modulekit.js';
+import { modulesOf, MODULE_LABELS, prayerPatch } from '../modulekit.js';
 import { navigate } from '../app.js';
 import { blankRows, blankRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, termEndProblem, doneScreen } from '../setupcourses.js';
 import { roleOf, rolePatch, stepsFor, presetFor, words, isStudyKind, welcomeText } from '../rolekit.js';
@@ -40,7 +40,7 @@ const MODULE_HINTS = {
   club: 'Decisions, people and tasks for a student club or society you help run.',
   career: 'Certifications, applications and other study outside your degree.',
   research: 'Lab or research assistant work that repeats each week.',
-  prayer: 'Prayer times kept free in your day. Set your location in Settings afterwards.',
+  prayer: 'Prayer times kept free in your day. Set your location in Settings, under Meals and prayer.',
 };
 
 /** Where another role needs different words from MODULE_HINTS. */
@@ -74,6 +74,7 @@ export async function render(root, ctx) {
     sleep_time: s.sleep_time || '23:30',
     modules: modulesOf(s),
     moodle_url: s.moodle_url || '',
+    term_start: s.term_start || '',
     term_end: s.term_end || '',
     role: roleOf(s),
     courses: blankRows(),
@@ -223,6 +224,7 @@ export async function render(root, ctx) {
     const days = daysPicker(draft.class_days, (v) => { draft.class_days = v; }, { label: other ? 'Days you work' : 'Days you have classes' });
     const wake = input({ type: 'time', value: draft.wake_time, style: 'max-width:150px' });
     const sleep = input({ type: 'time', value: draft.sleep_time, style: 'max-width:150px' });
+    const termStart = input({ type: 'date', value: draft.term_start, style: 'max-width:190px' });
     const termEnd = input({ type: 'date', value: draft.term_end, style: 'max-width:190px' });
     const weekStartSel = selectEl([{ value: 1, label: 'Monday' }, { value: 0, label: 'Sunday' }], draft.week_start, { 'aria-label': 'Week starts on', style: 'max-width:170px' });
     return shell(stepOf('week'),
@@ -233,7 +235,9 @@ export async function render(root, ctx) {
         h('div.setup-pair',
           field('I usually wake at', wake),
           field('I usually sleep at', sleep)),
-        student ? field('Last day of term', termEnd, { hint: 'Optional. Repeating classes stop after this day.' }) : null,
+        student ? h('div.setup-pair',
+          field('First day of term', termStart, { hint: 'Optional. Classes start from this day.' }),
+          field('Last day of term', termEnd, { hint: 'Optional. Classes stop after this day.' })) : null,
       ],
       nav({
         onNext: async () => {
@@ -241,8 +245,13 @@ export async function render(root, ctx) {
           draft.sleep_time = sleep.value || draft.sleep_time;
           draft.class_days = days.getValue();
           draft.week_start = Number(weekStartSel.value) === 0 ? 0 : 1;
-          if (student) draft.term_end = termEnd.value;
-          await save({ week_start: draft.week_start, class_days: draft.class_days, wake_time: draft.wake_time, sleep_time: draft.sleep_time, ...(student ? { term_end: draft.term_end } : {}) });
+          if (student) {
+            if (termStart.validity.badInput || termEnd.validity.badInput) throw new Error('Finish the term date or clear it.');
+            if (termStart.value && termEnd.value && termEnd.value < termStart.value) throw new Error('The last day is before the first day.');
+            draft.term_start = termStart.value;
+            draft.term_end = termEnd.value;
+          }
+          await save({ week_start: draft.week_start, class_days: draft.class_days, wake_time: draft.wake_time, sleep_time: draft.sleep_time, ...(student ? { term_start: draft.term_start, term_end: draft.term_end } : {}) });
         },
       }));
   }
@@ -264,8 +273,8 @@ export async function render(root, ctx) {
           bind('code', { placeholder: 'Code, e.g. CS 101', maxlength: 40, 'aria-label': `Course ${i + 1} code` }),
           bind('title', { placeholder: 'Title', maxlength: 120, 'aria-label': `Course ${i + 1} title` }),
           bind('instructor', { placeholder: 'Instructor', maxlength: 120, 'aria-label': `Course ${i + 1} instructor` }),
-          bind('credits', { placeholder: 'Credits', inputmode: 'numeric', 'aria-label': `Course ${i + 1} credits` }),
-          bind('absence_limit', { placeholder: 'Absence limit', inputmode: 'numeric', 'aria-label': `Course ${i + 1} absence limit`, title: 'How many classes you can miss before an attendance warning (from the syllabus). Some universities call this DN or FA.' }));
+          bind('credits', { placeholder: 'Credits', inputmode: 'decimal', 'aria-label': `Course ${i + 1} credits` }),
+          bind('absence_limit', { placeholder: 'Max absences', inputmode: 'numeric', 'aria-label': `Course ${i + 1} classes you can miss`, title: 'How many classes you can miss before an attendance warning (from the syllabus). Some universities call this DN or FA.' }));
       }));
     }
     drawRows();
@@ -275,11 +284,12 @@ export async function render(root, ctx) {
       [
         existing.length ? h('p.small.muted', `Already added: ${existing.join(', ')}.`) : null,
         list,
+        h('p.field-hint', 'Max absences is the number of classes you can miss before a warning, from the syllabus. Leave it empty if there is no limit.'),
         button('Add another row', () => { rows.push(blankRow()); drawRows(); }, { variant: 'ghost', size: 'sm' }),
         h('div.stack-xs',
           h('span.field-label', 'Or import a calendar (.ics)'),
           fileIn,
-          h('p.field-hint', 'Moodle: Calendar, then Export calendar. Deadlines are matched to your courses by code, so add the courses above first.')),
+          h('p.field-hint', 'A file from your course site or calendar app (in Moodle: Calendar, then Export calendar). Deadlines are matched to your courses by code, so add the courses above first.')),
       ],
       nav({
         onNext: async () => {
@@ -372,7 +382,7 @@ export async function render(root, ctx) {
       return { exam, date: input({ type: 'date', 'aria-label': `${name} date` }), time: input({ type: 'time', 'aria-label': `${name} time` }) };
     });
     shell(stepOf('exams'),
-      'Dates you already know. Compass counts down to them and plans study sessions beforehand. Leave the rest empty.',
+      'Dates you already know. Compass counts down to them and plans study sessions beforehand. Leave the rest empty; without a time, an exam counts as the end of that day.',
       rows.length
         ? rows.map((r) => h('div.setup-exam-row', h('span.strong', `${r.exam.code} ${r.exam.label}`), r.date, r.time))
         : h('p.small.muted', store.courses().some((c) => isStudyKind(c.kind))
@@ -380,7 +390,9 @@ export async function render(root, ctx) {
           : 'No courses yet. Add exams later on each course page, or go Back and add a course first.'),
       nav({
         onNext: async () => {
-          const { exams, errors } = examRowsToPayloads(rows.map((r) => ({ ...r.exam, date: r.date.value, time: r.time.value })));
+          const half = rows.find((r) => r.date.validity.badInput || r.time.validity.badInput);
+          if (half) throw new Error(`${half.exam.code} ${half.exam.label.toLowerCase()}: finish the date and time, or clear them`);
+          const { exams, errors } = examRowsToPayloads(rows.map((r) => ({ ...r.exam, date: r.date.value, time: r.time.value })), { today: currentDay() });
           if (errors.length) throw new Error(errors.join('. '));
           let made = 0;
           try {
@@ -406,7 +418,7 @@ export async function render(root, ctx) {
     return shell(stepOf('modules'),
       `Compass starts simple: ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]}. Switch on anything else you want. Nothing is lost if you change your mind.`,
       h('div.setup-switches', rows),
-      nav({ onNext: () => save({ modules: { ...draft.modules } }) }));
+      nav({ onNext: () => save(prayerPatch(s, { ...draft.modules })) }));
   }
 
   function connectionRow(label, view, onPress) {

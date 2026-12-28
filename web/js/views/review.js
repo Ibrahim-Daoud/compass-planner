@@ -41,7 +41,7 @@ const STATE = {
 };
 
 const isStudent = () => roleOf(store.get('settings')) === 'student';
-const clubAsked = () => isStudent() || moduleOn(store.get('settings'), 'club');
+const clubAsked = () => moduleOn(store.get('settings'), 'club');
 
 export async function render(root, ctx) {
   const thisWeek = D.weekStart(currentDay(), weekStartDay());

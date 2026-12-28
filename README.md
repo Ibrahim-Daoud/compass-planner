@@ -33,7 +33,7 @@ Compass for?** (Studying, Teaching or Something else), which sets the wording, t
 follow. A student is asked for:
 
 1. Your name, university and programme.
-2. Your week: when it starts, class days, wake and sleep times, and the last day of term.
+2. Your week: when it starts, class days, wake and sleep times, and the first and last day of term.
 3. Your courses (or import a calendar file, .ics).
 4. Your timetable: the days and times each class meets.
 5. Your midterm and final dates, as far as you know them.
@@ -82,6 +82,25 @@ Everything is in `%LOCALAPPDATA%\Compass`:
 
 Compass does not use any online storage. Keep `compass.db` out of OneDrive and similar sync tools, because syncing a
 database that is open can damage it. Use the backups for safekeeping instead.
+
+## Updating, and going back
+
+To update on Windows, run the newer installer over the old one. It closes a running Compass first, and your data is
+kept. On a Mac, quit Compass and drag the newer one over the old one in Applications.
+
+Before a newer version changes your data for the first time, it saves a copy as
+`backups\before-upgrade-<date>-<time>.db` (the newest 5 are kept). An older Compass cannot open data that a newer one
+has upgraded. To go back to the version you had:
+
+1. Close Compass (**Quit Compass** in the sidebar).
+2. Uninstall it (your data is kept) and install the older version from the
+   [releases page](https://github.com/Ibrahim-Daoud/compass-planner/releases).
+3. Open `%LOCALAPPDATA%\Compass`. Move `compass.db` somewhere else, together with `compass.db-wal` and
+   `compass.db-shm` if they are there. Keep them until you are sure you do not need them.
+4. Copy the newest `before-upgrade` file from `backups` into that folder and name the copy `compass.db`.
+5. Open Compass. Anything you added after the update is not in that copy.
+
+On a Mac the folder is `~/Library/Application Support/Compass`.
 
 ## Uninstall
 

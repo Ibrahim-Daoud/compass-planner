@@ -13,6 +13,7 @@ import {
   loading, uid, CATEGORIES, ASSESSMENT_TYPES, EVENT_KINDS,
 } from './ui.js';
 import { words, eventKinds } from './rolekit.js';
+import { prayerShown, visibleCategories } from './modulekit.js';
 import * as T from './tellkit.js';
 import * as IK from './inboundkit.js';
 import { formatDateTime } from './dates.js';
@@ -187,7 +188,9 @@ function createBox(initialText, preload = null) {
     const settings = store.get('settings');
     const values = T.editValues(row);
     const lists = {
-      courses: store.courses(), container: words(settings).container, assessmentTypes: ASSESSMENT_TYPES, categories: CATEGORIES,
+      courses: store.courses(), container: words(settings).container, assessmentTypes: ASSESSMENT_TYPES,
+      categories: visibleCategories(CATEGORIES, settings, values.category),
+      prayer: prayerShown(settings) || !!values.time_ref,
       eventKinds: eventKinds(EVENT_KINDS, settings, values.kind), // the kind the row already has stays on the list
     };
     const checked = await formDialog({

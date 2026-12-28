@@ -44,7 +44,8 @@ TODAY = "@today"   # default: the current date
 NOW = "@now"       # default: the current datetime
 
 _SQL_TYPE = {"text": "TEXT", "enum": "TEXT", "date": "TEXT", "datetime": "TEXT", "json": "TEXT",
-             "int": "INTEGER", "bool": "INTEGER", "real": "REAL"}
+             "int": "INTEGER", "bool": "INTEGER", "real": "REAL",
+             "num": "INTEGER"}      # INTEGER affinity keeps a fraction as REAL, so the column of older databases fits
 _MAX_TEXT = 20000
 
 
@@ -82,6 +83,11 @@ def _I(name, **kw):
 
 def _R(name, **kw):
     return Col(name, "real", **kw)
+
+
+def _N(name, **kw):
+    """A number that may have a fraction, in a column that was made for whole numbers."""
+    return Col(name, "num", **kw)
 
 
 def _B(name, **kw):
@@ -231,7 +237,7 @@ _table(Table("courses", (
     _E("kind", engine.STUDY_KINDS + engine.TEACHING_KINDS + engine.WORK_KINDS, default="lecture"),
     _text("instructor"),
     _text("crn"),
-    _I("credits", null=True, min=0, max=20),
+    _N("credits", null=True, min=0, max=120),      # credit systems differ: 3, 7.5 ECTS, a 30-credit module
     _T("color", default="#7c8aa5", pattern=HEX_COLOR),
     _text("folder_path"),
     _I("absences_baseline", null=True, min=0),
@@ -860,7 +866,7 @@ def clean_value(col: Col, value):
             _fail(name, "must be one of " + ", ".join(col.enum))
         return value
 
-    if col.type in ("int", "real"):
+    if col.type in ("int", "real", "num"):
         if isinstance(value, bool):
             _fail(name, "must be a number")
         if isinstance(value, str):
@@ -874,6 +880,8 @@ def clean_value(col: Col, value):
             if int(value) != value:
                 _fail(name, "must be a whole number")
             value = int(value)
+        elif col.type == "num":
+            value = int(value) if int(value) == value else float(value)
         else:
             value = float(value)
         if col.min is not None and value < col.min:

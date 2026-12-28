@@ -247,7 +247,7 @@ its own module and add tests there. Run `node --check` on every file you touch.
 
 | File | What it holds |
 |---|---|
-| `js/focuscore.js` | Pure focus-timer maths: remaining time, done/stale/interrupted checks, the `lastSeen` heartbeat, `totalsByCategory`, and `lastDays` (the Focus page's "Last 7 days" card: per day and per course). |
+| `js/focuscore.js` | Pure focus-timer maths: remaining time, done/stale/interrupted checks, the `lastSeen` heartbeat, `totalsByCategory`, `lastDays` (the Focus page's "Last 7 days" card: per day and per course), and `taskLabels` (the task picker: tasks of one name carry their due date). |
 | `js/drafts.js` | Instructor email drafts, study and quiz-me prompts for Claude, delegation messages. |
 | `js/reminderpick.js` | `selectReminders`: shows only the latest missed lead per item after sleep. |
 | `js/recurnext.js` | Remembers the next copy of a weekly task, so Undo or reopen can remove it. |
@@ -360,8 +360,10 @@ A new section after Reminders (`alerts()` in `views/settings.js`, pure helpers i
   The first question is the role; `rolekit.stepsFor(role)` picks the steps. `setupsteps.js` holds the steps only some
   roles see (term, taught courses, projects, routines, office hours); `setupcourses.js` (pure) builds what they send.
 - `modulekit.js` (pure) decides what shows: `routeVisible` (optional modules and the `hidden_pages` setting; Today,
-  Calendar, Tasks and Settings always show), `visibleCategories`, `commitmentLaneVisible`. A page that is hidden or
-  switched off says so and offers to show it. Data is never touched. The `club` route and category are labelled "Club".
+  Calendar, Tasks and Settings always show), `visibleCategories`, `commitmentLaneVisible`, `prayerShown` (the module
+  is on, or the daily blocks already were) and `prayerPatch` (switching the module also switches `prayer_blocks`). Use
+  `visibleCategories` wherever a list of areas is offered. A page that is hidden or switched off says so and offers to
+  show it. Data is never touched. The `club` route and category are labelled "Club".
 - `profilekit.js` (pure): `readProfile(settings, localProfile)` for email drafts; the server settings win, the old
   localStorage `compass.profile` is a fallback.
 - `api.post(path, blob)` sends a `Blob` as raw bytes (used by Settings > Data > Restore).
@@ -374,8 +376,9 @@ forbids anything: the container's `kind` chooses behaviour.
 - `rolekit.js` (pure): `roleOf`, `words(settings)` -> `{page, container, containers, addContainer, mainWork, classes}`,
   `groupName`, `kindsFor`, `isStudyKind`, `isWorkKind`, `presetFor`, `rolePatch`, `stepsFor`, `taskKinds`,
   `defaultTaskKind`, `eventKinds`, `roleReason`, `onboardingFor`, `welcomeText` (setup's first screen, neutral until
-  a role is picked), `settingsSections`, `leadShown`, and for instructor and other the module followers
-  `reviewQuestions`, `commitmentWords`, `todayThree`, `filterChips`. A student reads those four as before.
+  a role is picked), `settingsSections`, `leadShown`, and the module followers `reviewQuestions`, `commitmentWords`,
+  `todayThree`, `filterChips`. These follow the modules for every role: a section that is off leaves no trace, a
+  student's wording is otherwise unchanged.
 - Do not write "course", "University" or "Classes" as fixed text where another role can see it: use `words()`, read at
   render time (settings load after the modules are imported). Route names, category keys and API paths never change;
   `academic` means "main work". Student wording stays as it was.

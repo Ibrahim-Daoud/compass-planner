@@ -315,8 +315,8 @@ def find_courses(text: str, courses: list[dict], aliases) -> list[dict]:
     def free(a, b):
         return not any(a < e and s < b for s, e in spans)
 
-    for c in courses:
-        for m in icsio.course_pattern(c["code"]).finditer(text):
+    for c, pattern in icsio.course_patterns(courses):
+        for m in pattern.finditer(text):
             if free(m.start(), m.end()):
                 spans.append((m.start(), m.end()))
                 found.append({"course": c, "start": m.start(), "end": m.end(), "text": m.group(0), "via": "code"})
@@ -721,7 +721,7 @@ def match_targets(ctx: Ctx, words: str, cands: list[Cand], course: dict | None =
         pool = narrowed or pool
     if not tokens:
         if course is None:
-            return Match(none="Which one do you mean? Say its name, like \"move the club workshop task to Sunday\".")
+            return Match(none="Which one do you mean? Say its name, like \"move the reading task to Sunday\".")
         scored = pool
     else:
         scored = [c for c in pool if all(_token_match(t, c.tokens) for t in tokens)]
@@ -1110,7 +1110,8 @@ def _attendance(ctx: Ctx, said: str, text: str) -> Out:
             return Out().ask(f"Which class on {when.fmt_day(day)}?", [
                 {"label": f"{c['code']} {occ['start'][11:16]}", "text": f"{_verb(status)} event #{occ['event_id']} {rc.fmt_date(day)}"}
                 for c, occ in classes])
-        return Out().say(f"I couldn't tell which class. Say it like \"missed SW 610 today\".")
+        example = ctx.courses[0]["code"] if ctx.courses else "CS 101"
+        return Out().say(f"I couldn't tell which class. Say it like \"missed {example} today\".")
     out = Out()
     for m in mentions:
         course = m["course"]
@@ -1312,7 +1313,7 @@ def _reschedule(ctx: Ctx, said: str, text: str) -> Out:
         words = re.sub(r"\b(?:to|until|till|for|on|by|back to|forward to|over to)\s*$", " ", words.strip())
         found = match_targets(ctx, words, cands, course)
         if found.none:
-            return Out().say(found.none if _query_tokens(words)[0] else "Tell me which one to move, like \"move the club workshop task to Sunday\".")
+            return Out().say(found.none if _query_tokens(words)[0] else "Tell me which one to move, like \"move the reading task to Sunday\".")
         if found.many:
             rest = _iso_text(day, slots) if day else ""
             return Out().ask("Which one do you mean?", [

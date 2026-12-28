@@ -598,5 +598,12 @@ class LogicalDayTests(RulesCase):
         self.assertEqual(self.fields("sw 612 quiz tomorrow")["date"], "2026-10-17")
 
 
+class LabWithoutLabCourseTests(unittest.TestCase):
+    def test_a_code_followed_by_lab_is_the_course_when_no_lab_course_exists(self):
+        courses = [{"id": 1, "code": "CS 101"}]
+        found = rules.find_courses("missed cs 101 lab today", courses, [])
+        self.assertEqual([(f["course"]["id"], f["text"]) for f in found], [(1, "cs 101")])   # "lab" stays in the text
+
+
 if __name__ == "__main__":
     unittest.main()

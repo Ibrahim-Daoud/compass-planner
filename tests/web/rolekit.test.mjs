@@ -124,7 +124,7 @@ test('student phrases in score reasons are reworded for the other roles', () => 
   assert.equal(roleReason('Graded work', {}), 'Graded work');
   assert.equal(roleReason('Graded work', as('other')), 'Important work');
   assert.equal(roleReason('5 · Threatens passing or eligibility', as('instructor')), '5 · Serious consequences');
-  assert.equal(roleReason('University is demanding today. Optional career work is paused.', as('other')), 'Today is demanding. Optional career work is paused.');
+  assert.equal(roleReason('Today is demanding. Optional work is paused.', as('other')), 'Today is demanding. Optional work is paused.');
   assert.equal(roleReason('Due today', as('other')), 'Due today');
   const nudge = 'Weekly target: 0 of 5-8 academic blocks so far';
   assert.equal(roleReason(nudge, as('other')), 'Weekly target: 0 of 5-8 work blocks so far');
@@ -148,8 +148,10 @@ const Q = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8'].map((key) => ({ key, 
 const keys = (qs) => qs.map((q) => q.key).join(' ');
 const on = (role, ...names) => ({ role, modules: Object.fromEntries(names.map((n) => [n, true])) });
 
-test('weekly review: a student reads every question as written', () => {
-  assert.deepEqual(reviewQuestions(Q, on('student')), Q);
+test('weekly review: a student reads the questions as written, without the sections switched off', () => {
+  assert.equal(keys(reviewQuestions(Q, on('student'))), 'q1 q2 q3 q6 q7 q8');
+  assert.deepEqual(reviewQuestions(Q, on('student', 'research', 'club')), Q);
+  assert.equal(keys(reviewQuestions(Q, on('student'), { q4: 'Data due' })), 'q1 q2 q3 q4 q6 q7 q8');
 });
 
 test('weekly review: other roles are asked about research and club only with the module on, or if already answered', () => {
@@ -164,7 +166,8 @@ test('weekly review: other roles are asked about research and club only with the
 
 test('the commitment lane names only the modules that are on', () => {
   const both = { empty: 'No research or club task is waiting.', urgent: 'No urgent research or club item today.' };
-  assert.deepEqual(commitmentWords(on('student', 'club')), both);
+  assert.deepEqual(commitmentWords(on('student', 'research', 'club')), both);
+  assert.equal(commitmentWords(on('student', 'research')).empty, 'No research task is waiting.');
   assert.deepEqual(commitmentWords(on('instructor', 'research', 'club')), both);
   assert.equal(commitmentWords(on('instructor', 'research')).empty, 'No research task is waiting.');
   assert.equal(commitmentWords(on('other', 'club')).urgent, 'No urgent club item today.');
@@ -175,9 +178,11 @@ test("today's three: other roles number the lanes shown and promise no commitmen
   const two = [{ key: 'academic', num: 1 }, { key: 'optional', num: 3 }];
   const three = [two[0], { key: 'commitment', num: 2 }, two[1]];
   const student = todayThree(on('student'), two);
-  assert.deepEqual(student.lanes.map((l) => l.num), [1, 3]);
-  assert.equal(student.title, "Today's three");
-  assert.equal(student.hint, 'At most three. Academics first, then one commitment, then something optional if there is room.');
+  assert.deepEqual(student.lanes.map((l) => l.num), [1, 2]);
+  assert.equal(student.title, "Today's priorities");
+  assert.equal(student.hint, 'Academics first, then something optional if there is room.');
+  assert.equal(todayThree(on('student', 'club'), three).hint,
+    'At most three. Academics first, then one commitment, then something optional if there is room.');
   const other = todayThree(on('other'), two);
   assert.deepEqual(other.lanes.map((l) => l.num), [1, 2]);
   assert.equal(other.title, "Today's priorities");
@@ -191,7 +196,8 @@ test("today's three: other roles number the lanes shown and promise no commitmen
 test('task filter chips: other roles lose the sections switched off, unless tasks or the filter use them', () => {
   const cats = ['academic', 'research', 'club', 'career', 'personal'].map((value) => ({ value }));
   const shown = (...args) => filterChips(cats, ...args).map((c) => c.value).join(' ');
-  assert.equal(shown(on('student'), [], []), 'academic research club career personal');
+  assert.equal(shown(on('student'), [], []), 'academic personal');
+  assert.equal(shown(on('student', 'club'), [{ category: 'career' }], []), 'academic club career personal');
   assert.equal(shown(on('other'), [], []), 'academic personal');
   assert.equal(shown(on('other', 'career'), [{ category: 'club' }], []), 'academic club career personal');
   assert.equal(shown(on('instructor'), [], ['research']), 'academic research personal');
@@ -215,6 +221,14 @@ test('settings sections: other has a Schedule, and Moodle only when an address i
   assert.equal(shown(as('instructor')), 'General Term Moodle');
   assert.equal(shown(as('other')), 'General Schedule');
   assert.equal(shown({ role: 'other', moodle_url: 'https://moodle.example.org' }), 'General Schedule Moodle');
+});
+
+test('settings sections: the meals section names prayer only when prayer times are in use', () => {
+  const sections = [{ id: 'meals', label: 'Meals and prayer' }];
+  const label = (s) => settingsSections(sections, s)[0].label;
+  assert.equal(label(as('student')), 'Meals');
+  assert.equal(label(on('student', 'prayer')), 'Meals and prayer');
+  assert.equal(label({ prayer_blocks: true }), 'Meals and prayer');
 });
 
 test('other reads no term, assignment or Moodle in the alerts and schedule text', () => {

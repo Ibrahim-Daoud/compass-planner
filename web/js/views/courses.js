@@ -24,6 +24,7 @@ import { draftEmail, studyPrompt } from '../drafts.js';
 import { EXAM_TYPES, showsDueChip } from '../examkit.js';
 import { words, roleOf, capital, kindsFor, isStudyKind, isWorkKind } from '../rolekit.js';
 import { routeVisible } from '../modulekit.js';
+import { classesStart, withTitle } from '../setupcourses.js';
 
 const STATUSES = [
   { value: 'upcoming', label: 'Upcoming' },
@@ -129,24 +130,39 @@ function courseFields({ editing = false, kind } = {}) {
   const work = (v) => isWorkKind(v.kind);
   const noun = capital(roleWords().container);
   return [
-    { name: 'code', label: 'Code', type: 'text', required: true, autofocus: !isWorkKind(kind), placeholder: 'e.g. SW 614', show: (v) => !work(v) },
+    { name: 'code', label: 'Code', type: 'text', required: true, autofocus: !isWorkKind(kind), placeholder: 'e.g. CS 101', show: (v) => !work(v) },
     { name: 'short_name', label: 'Short name', type: 'text', required: true, autofocus: isWorkKind(kind), placeholder: 'e.g. Website', show: work },
-    { name: 'title', label: 'Title', type: 'text', required: true },
+    { name: 'title', label: 'Title', type: 'text', placeholder: 'Optional' },
     { name: 'kind', label: 'Type', type: 'select', options: kindsFor(store.get('settings'), editing ? kind : null) },
     { name: 'instructor', label: 'Instructor', type: 'text', show: study },
-    { name: 'crn', label: 'CRN', type: 'text', show: (v) => !work(v) },
-    { name: 'credits', label: 'Credits', type: 'number', min: 0, max: 20, show: study },
+    { name: 'crn', label: 'CRN or class number', type: 'text', show: (v) => !work(v) },
+    { name: 'credits', label: 'Credits', type: 'number', min: 0, max: 120, step: 'any', show: study },
     { name: 'color', label: 'Colour dot', type: 'color' },
-    { name: 'folder_path', label: `${noun} folder`, type: 'text', full: true, placeholder: isStudyKind(kind) ? 'D:\\Courses\\SW 614' : 'D:\\Projects\\Website', hint: `Where ${isStudyKind(kind) ? 'your slides and study guides' : 'its files'} live. Compass lists the files and opens them for you.` },
+    { name: 'folder_path', label: `${noun} folder`, type: 'text', full: true, placeholder: isStudyKind(kind) ? 'D:\\Courses\\CS 101' : 'D:\\Projects\\Website', hint: `Where ${isStudyKind(kind) ? 'your slides and study guides' : 'its files'} live. Compass lists the files and opens them for you.` },
     { name: 'standing_heading', type: 'heading', label: 'Where you stand', hint: 'Fill in what you know. Not sure yet is a fine answer.', show: study },
     { name: 'standing', label: 'Standing', type: 'select', options: STANDINGS, show: study },
     { name: 'current_grade', label: 'Current grade', type: 'number', min: 0, max: 1000, step: 0.1, show: study },
     { name: 'absences_baseline', label: 'Absences before tracking here', type: 'number', min: 0, hint: 'Compass adds the absences you mark from now on.', show: study },
-    { name: 'absence_limit', label: 'Absence limit', type: 'number', min: 0, hint: 'Where an attendance warning starts, from the syllabus. Some universities call this DN or FA.', show: study },
+    { name: 'absence_limit', label: 'Absence limit (classes you can miss)', type: 'number', min: 0, hint: 'A number of classes: where an attendance warning starts, from the syllabus. Some universities call this DN or FA.', show: study },
     { name: 'dn_warnings', label: 'Attendance warnings received', type: 'number', min: 0, parse: (v) => (v === null ? 0 : v), validate: nonNeg, show: study },
     { name: 'standing_note', label: 'Note', type: 'textarea', rows: 2, show: study },
     editing ? { name: 'archived', label: `Archive this ${roleWords().container} (hide it from the lists)`, type: 'checkbox', full: true } : null,
   ].filter(Boolean);
+}
+
+async function deleteCourse(course) {
+  const { container } = roleWords();
+  const ok = await confirmDialog({
+    title: `Delete ${course.code}?`,
+    message: `Its class times, ${isStudyKind(course.kind) ? 'exams and deadlines' : 'dates'} and folder links go with it. Your tasks and focus time stay, without a ${container}. To keep the history, archive it instead.`,
+    confirmLabel: `Delete ${container}`, danger: true,
+  });
+  if (!ok) return;
+  await api.remove('courses', course.id);      // asks once more when attendance was marked
+  location.hash = '#/courses';
+  await refreshCourses();
+  for (const topic of ['events', 'assessments', 'tasks']) store.emit(topic);
+  toast('Deleted.');
 }
 
 async function editCourseDialog(course) {
@@ -158,12 +174,19 @@ async function editCourseDialog(course) {
     fields: courseFields({ editing, kind }),
     values: editing ? { ...course, short_name: course.code, archived: !!course.archived } : { kind, color: '#7c8aa5', standing: 'unknown', dn_warnings: 0 },
     submitLabel: editing ? 'Save' : `Add ${container}`,
+    extraActions: editing ? (ctrl) => [
+      button('Delete', async () => {
+        ctrl.close(null);
+        await deleteCourse(course);
+      }, { variant: 'ghost', icon: 'trash' }),
+    ] : null,
     size: 'lg',
     onSubmit: (v) => {
       const { short_name: shortName, ...body } = { ...v, archived: v.archived ? 1 : 0 };
       if (isWorkKind(v.kind)) body.code = shortName;
       if (!editing) delete body.archived;
-      return editing ? api.update('courses', course.id, body) : api.create('courses', body);
+      const full = withTitle(body);
+      return editing ? api.update('courses', course.id, full) : api.create('courses', full);
     },
   });
   if (saved) {
@@ -314,14 +337,14 @@ async function classTimeDialog(course, event, newKind) {
     location: event.location || '', from: D.datePart(event.start), until: event.repeat_until || termEnd, required: !!event.required,
   } : {
     kind: newKind || (course.kind === 'lab' ? 'lab' : SESSION_KINDS[groupOf(course.kind)][0].value), days: [], start_time: '10:00', end_time: '11:15', location: '',
-    from: D.weekStart(currentDay(), weekStartDay()), until: termEnd, required: true,
+    from: classesStart(D.weekStart(currentDay(), weekStartDay()), store.setting('term_start', '') || ''), until: termEnd, required: true,
   };
   const saved = await formDialog({
     title: `${editing ? 'Edit' : 'Add'} ${isWorkKind(course.kind) ? 'weekly session' : values.kind === 'office_hours' ? 'office hours' : 'class time'}`,
     description: `${editing && isShared(event) ? 'All your courses' : course.code}. One row per meeting pattern; add another row if the time differs on some days.`,
     fields: [
       { name: 'kind', label: 'Type', type: 'select', options: SESSION_KINDS[groupOf(course.kind)].filter((k) => !(editing && isShared(event)) || k.value === 'office_hours') },
-      { name: 'location', label: 'Room', type: 'text', placeholder: 'e.g. S-214' },
+      { name: 'location', label: 'Room', type: 'text', placeholder: 'e.g. Room 12' },
       { name: 'days', label: 'Days', type: 'days', required: true },
       { name: 'start_time', label: 'Starts', type: 'time', required: true },
       { name: 'end_time', label: 'Ends', type: 'time', required: true },
@@ -513,7 +536,7 @@ async function renderDetail(root, ctx, id) {
       if (!rows.length) {
         return emptyState({
           icon: 'clipboard', compact: true, title: 'No assessments yet',
-          message: 'Add the next deadline you know about. Importing the Moodle calendar in Settings adds them in bulk.',
+          message: 'Add the next deadline you know about. Importing a calendar file (.ics) in Settings adds them in bulk.',
           action: button('Add assessment', () => assessmentDialog(null), { variant: 'primary', size: 'sm', icon: 'plus' }),
         });
       }

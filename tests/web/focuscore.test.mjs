@@ -154,3 +154,18 @@ test('focus: last days with nothing logged, or bad rows', () => {
   assert.deepEqual(w.byCourse, []);
   assert.equal(F.lastDays([{ started_at: null, minutes: 5 }], '2026-12-16', 3).total, 0);
 });
+
+test('task picker: tasks with the same name are told apart by their due date', () => {
+  const labels = F.taskLabels([
+    { id: 1, title: 'Prepare: Weekly quiz', course_code: 'CS 101', due: '2027-01-15T23:59' },
+    { id: 2, title: 'Prepare: Weekly quiz', course_code: 'CS 101', due: '2027-01-22T23:59' },
+    { id: 3, title: 'Read chapter 2', course_code: 'CS 101', due: '2027-01-15T23:59' },
+    { id: 4, title: 'Call home', due: null },
+  ]);
+  assert.deepEqual(labels, [
+    'Prepare: Weekly quiz · CS 101 · due Fri 15 Jan',
+    'Prepare: Weekly quiz · CS 101 · due Fri 22 Jan',
+    'Read chapter 2 · CS 101',
+    'Call home',
+  ]);
+});

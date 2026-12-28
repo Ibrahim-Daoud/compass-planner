@@ -18,7 +18,7 @@ import * as A from '../alertskit.js';
 import * as I from '../inboundkit.js';
 import * as P from '../prayerkit.js';
 import { openMoodleCheck } from '../moodlediff.js';
-import { modulesOf, MODULE_LABELS } from '../modulekit.js';
+import { modulesOf, MODULE_LABELS, prayerShown, prayerPatch } from '../modulekit.js';
 import { navigate } from '../app.js';
 import { roleCard } from '../rolecard.js';
 import { openNewTerm } from '../newterm.js';
@@ -62,13 +62,20 @@ export async function render(root, ctx) {
   if (ctx.signal.aborted) return undefined;
 
   // Much of the wording below follows the role, which the role card can change: draw the page again when it does.
+  // The same when prayer times come into or out of use, which adds or removes their rows.
   const role = roleOf(s);
+  const prayerOn = prayerShown(s);
   const txt = phrases(s);
   const { container, containers, classes, mainWork } = words(s);
   const offRoleWatch = store.on('settings', (next) => {
-    if (roleOf(next) === role) return;
+    const roleChanged = roleOf(next) !== role;
+    if (!roleChanged && prayerShown(next) === prayerOn) return;
     offRoleWatch();
-    render(root, ctx).then(() => root.querySelector('select[aria-label="What you use Compass for"]')?.focus());
+    const at = window.scrollY;
+    render(root, ctx).then(() => {
+      if (roleChanged) root.querySelector('select[aria-label="What you use Compass for"]')?.focus();
+      else window.scrollTo(0, at);
+    });
   }, { signal: ctx.signal });
 
   // --------------------------------------------------------------- saving
@@ -294,6 +301,11 @@ export async function render(root, ctx) {
       api.get('prayer/options').then((o) => { prayerOpts = o; refreshPreview(); drawPrayer(); }).catch(() => { prayerOpts = null; });
     }
     // --- end prayer times block
+    const mealRows = h('div.stack-sm',
+      h('span.setting-label', 'Meals'),
+      h('span.setting-hint', 'Kept free every day, with the buffer around them.'),
+      blockList('meals', { addLabel: 'Add meal', defaults: { name: '', start: '13:30', end: '14:15' } }));
+    if (!prayerShown(s)) return [mealRows];
     const prayerSt = status();
     const prayer = switchEl('Protect prayer times', !!s.prayer_blocks, async (on, box) => {
       const ok = await saveKey('prayer_blocks', on, prayerSt);
@@ -303,10 +315,7 @@ export async function render(root, ctx) {
     drawPrayer();
     loadPrayerOptions();
     return [
-      h('div.stack-sm',
-        h('span.setting-label', 'Meals'),
-        h('span.setting-hint', 'Kept free every day, with the buffer around them.'),
-        blockList('meals', { addLabel: 'Add meal', defaults: { name: '', start: '13:30', end: '14:15' } })),
+      mealRows,
       h('div.setting-row', { style: { marginTop: 'var(--s-16)' } },
         h('div.setting-text', h('span.setting-label', 'Prayer blocks'), prayerSt),
         h('div.setting-control', prayer)),
@@ -316,12 +325,19 @@ export async function render(root, ctx) {
 
   function term() {
     const end = autoInput('term_end', { type: 'date', 'aria-label': role === 'other' ? txt.termEndLabel : 'Term end', style: 'max-width:170px' }, (v) => v);
+    const start = autoInput('term_start', { type: 'date', 'aria-label': 'Term starts', style: 'max-width:170px' }, (v) => {
+      if (!v || !s.term_end || v <= s.term_end) return v;
+      toast('The first day is after the last day.', { tone: 'error' });
+      start.el.value = s.term_start || '';
+      return undefined;
+    });
     const daysSt = status();
     const days = daysPicker(s.class_days || [], debounceSave('class_days', daysSt), { label: txt.classDaysLabel });
     const reviewSt = status();
     const review = selectEl(D.DOW_LONG.map((d, i) => ({ value: i, label: d })), s.review_day ?? 6, { 'aria-label': 'Weekly review day', style: 'max-width:170px' });
     review.addEventListener('change', () => saveKey('review_day', Number(review.value), reviewSt));
     return [
+      role === 'other' ? null : row('Term starts', 'New class times start from this date. Optional.', start.el, start.st),
       row(txt.termEndLabel, `Weekly ${classes} repeat until this date. Leave it empty if you do not know it yet.`, end.el, end.st),
       row(txt.classDaysLabel, txt.classDaysHint, days, daysSt),
       row('Weekly review day', '15 minutes to look back and plan the next week.', review, reviewSt),
@@ -634,7 +650,7 @@ export async function render(root, ctx) {
     const mods = modulesOf(s);
     const modRows = Object.keys(MODULE_LABELS).map((key) => switchEl(MODULE_LABELS[key], mods[key], async (on, box) => {
       const next = { ...modulesOf(s), [key]: on };
-      const ok = await saveKey('modules', next, modSt);
+      const ok = await saveKeys(prayerPatch(s, next), modSt);
       if (!ok) box.checked = !on;
     }));
 
@@ -1051,8 +1067,8 @@ export async function render(root, ctx) {
           h('a.btn.btn-secondary.btn-sm', { href: '/api/export.ics?scope=all', download: '' }, icon('download'), h('span.btn-label', 'Everything')),
           h('a.btn.btn-ghost.btn-sm', { href: '/api/export.ics?scope=academic', download: '' }, h('span.btn-label', `${mainWork} only`)))),
       h('div.setting-row',
-        h('div.setting-text', h('span.setting-label', 'Import Moodle calendar (.ics)'),
-          h('span.setting-hint', `Moodle: Calendar, then Export calendar. Items are matched to ${containers} by code; re-importing updates them.`)),
+        h('div.setting-text', h('span.setting-label', 'Import a calendar (.ics)'),
+          h('span.setting-hint', `From a course site or calendar app (in Moodle: Calendar, then Export calendar). Items are matched to ${containers} by code; re-importing updates them.`)),
         h('div.setting-control', { style: { flexDirection: 'column', alignItems: 'stretch' } },
           fileIn, courseSel,
           h('div.row-end', button('Import', runImport, { size: 'sm', variant: 'primary', icon: 'upload' })))),

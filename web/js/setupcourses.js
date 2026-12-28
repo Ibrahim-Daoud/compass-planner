@@ -19,13 +19,20 @@ export function isEmptyRow(row) {
   return !['code', 'title', 'instructor', 'credits', 'absence_limit'].some((k) => String(row[k] ?? '').trim() !== '');
 }
 
-function wholeNumber(text, label, max) {
+function wholeNumber(text, label) {
   const t = String(text ?? '').trim();
   if (t === '') return { value: null };
   if (!/^\d+$/.test(t)) return { error: `${label} must be a whole number` };
+  return { value: Number(t) };
+}
+
+/** Credits differ between systems (3, 7.5, 30), and many countries type a fraction with a comma. */
+function creditCount(text) {
+  const t = String(text ?? '').trim().replace(',', '.');
+  if (t === '') return { value: null };
+  if (!/^\d+(\.\d+)?$/.test(t)) return { error: 'Credits must be a number' };
   const n = Number(t);
-  if (max !== undefined && n > max) return { error: `${label} must be ${max} or less` };
-  return { value: n };
+  return n > 120 ? { error: 'Credits must be 120 or less' } : { value: n };
 }
 
 /**
@@ -45,7 +52,7 @@ export function courseRowsToPayloads(rows, existingCodes = [], { kind, missing =
     if (!code) { errors.push(`${label}: ${missing}`); return; }
     const key = code.toLowerCase();
     if (seen.has(key)) { errors.push(`${label}: ${code} is already added`); return; }
-    const credits = wholeNumber(row.credits, 'Credits', 20);
+    const credits = creditCount(row.credits);
     const limit = wholeNumber(row.absence_limit, 'Absence limit');
     if (credits.error || limit.error) { errors.push(`${label}: ${credits.error || limit.error}`); return; }
     seen.add(key);
@@ -83,14 +90,19 @@ export function examsToAsk(courses, assessments) {
 
 /**
  * Turn the typed dates into payloads for POST /api/assessments. A row with neither date nor time is skipped;
- * without a time the server files the exam at the end of that day. Returns { exams, errors }.
+ * without a time the server files the exam at the end of that day. A date before `today` is questioned, since it is
+ * far more often a wrong year than an exam to record. Returns { exams, errors }.
  */
-export function examRowsToPayloads(rows) {
+export function examRowsToPayloads(rows, { today = '' } = {}) {
   const exams = [];
   const errors = [];
   for (const row of rows) {
     if (!row.date) {
       if (row.time) errors.push(`${row.code} ${row.label.toLowerCase()}: add the date`);
+      continue;
+    }
+    if (today && row.date < today) {
+      errors.push(`${row.code} ${row.label.toLowerCase()}: that date has passed. Check the year, or leave it empty if the exam is over`);
       continue;
     }
     exams.push({
@@ -122,6 +134,11 @@ function weeklyProblem(row) {
   if (!row.start || !row.end) return 'add the start and end time';
   if (row.end <= row.start) return 'the end time must be after the start time';
   return null;
+}
+
+/** A course or project body with its title filled from the code when none was typed: only the code is needed. */
+export function withTitle(body) {
+  return { ...body, title: String(body.title ?? '').trim() || body.code };
 }
 
 /** The first day repeating classes start on: this week, or the start of the term when that is later. */

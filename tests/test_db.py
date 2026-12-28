@@ -141,6 +141,16 @@ class ValidationTests(DbCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.insert("assessments", course_id=999, title="q", due="2026-10-20")
 
+    def test_credits_follow_any_credit_system(self):
+        for given, stored in ((7.5, 7.5), ("2.5", 2.5), (30, 30), (6.0, 6)):
+            row = self.insert("courses", code=f"C {given}", title="t", credits=given)
+            self.assertEqual((row["credits"], type(row["credits"])), (stored, type(stored)), given)
+        for bad in (-1, 121, "many"):
+            self.assertInvalid("courses", "credits", code="C x", title="t", credits=bad)
+        # The column itself is unchanged, so backups from earlier versions still restore.
+        column = {r["name"]: r["type"] for r in self.conn.execute("PRAGMA table_info(courses)")}
+        self.assertEqual(column["credits"], "INTEGER")
+
     def test_non_object_body(self):
         with self.assertRaises(db.ValidationError):
             db.insert_row(self.conn, "courses", ["x"], NOW)
