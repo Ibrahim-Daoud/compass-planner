@@ -16,6 +16,9 @@ export function friendlyError(message) {
   return `${name}${/^(must|is) /.test(rest) ? ' ' : ': '}${rest}.`;
 }
 
+/** The server's own words, field name first, for a form that shows the message beside that field. */
+export const serverText = (err) => err?.data?.error || err?.message || '';
+
 export class ApiError extends Error {
   constructor(message, { status = 0, data = null, path = '' } = {}) {
     super(message);

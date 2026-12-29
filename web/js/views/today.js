@@ -16,7 +16,7 @@ import { todayTeaching } from '../teachkit.js';
 import { termBanner } from '../termbanner.js';
 import * as D from '../dates.js';
 import { currentSession, onFocusChange } from './focus.js';
-import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone, markedToast } from '../todaykit.js';
+import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone, markedToast, statusesToRestore } from '../todaykit.js';
 import { restoreOccurrence, movedChip } from '../occurrences.js';
 import { occurrenceOf, skippedLabel } from '../occurrencekit.js';
 import * as MC from '../moodlecardkit.js';
@@ -965,10 +965,16 @@ export async function render(root, ctx) {
       await api.update('assessments', a.assessment_id, { status });
       store.emit('assessments');
     };
+    const linked = (a) => api.list('tasks', { assessment_id: a.assessment_id });
     const mark = (a, status) => async () => {
+      const before = await linked(a);
       await set(a, status);
       const undo = async () => {
-        try { await set(a, 'upcoming'); } catch (err) { toast(err.message, { tone: 'error' }); }
+        try {
+          await set(a, 'upcoming');
+          for (const t of statusesToRestore(before, await linked(a))) await api.update('tasks', t.id, { status: t.status });
+          store.emit('tasks');
+        } catch (err) { toast(err.message, { tone: 'error' }); }
       };
       toast(...markedToast(status, words(store.get('settings')).page, undo));
     };

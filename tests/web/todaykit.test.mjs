@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone, markedToast } from '../../web/js/todaykit.js';
+import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone, markedToast, statusesToRestore } from '../../web/js/todaykit.js';
 
 test('today: reschedule-all summary counts moves, rethinks and failures', () => {
   let s = rescheduleSummary({ moved: 3, spread: 2 });
@@ -65,6 +65,12 @@ test('today: a stored checklist of the wrong shape counts nothing as done', () =
   }
   const holes = onboardingDone({ items: [null, 7, { key: 'courses', done: 1 }] });
   assert.equal(holes.get('courses'), true);
+});
+
+test('statusesToRestore: Undo gives the linked tasks the status they had', () => {
+  const before = [{ id: 1, status: 'todo' }, { id: 2, status: 'doing' }, { id: 3, status: 'done' }, { id: 4, status: 'todo' }];
+  const after = [{ id: 1, status: 'todo' }, { id: 2, status: 'dropped' }, { id: 3, status: 'todo' }];   // 4 was a study session, now gone
+  assert.deepEqual(statusesToRestore(before, after), [{ id: 2, status: 'doing' }, { id: 3, status: 'done' }]);
 });
 
 test('markedToast: Submitted and Missed can both be taken back', () => {

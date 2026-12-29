@@ -61,6 +61,13 @@ export function onboardingDone(stored) {
   return new Map((Array.isArray(stored.items) ? stored.items : []).map((i) => [i?.key, !!i?.done]));
 }
 
+/** Marking an assessment closes its open tasks and Undo reopens only Compass's own one: what is left to put back,
+ * from its tasks before it was marked and after it is upcoming again. */
+export function statusesToRestore(before, after) {
+  const now = new Map(after.map((t) => [t.id, t.status]));
+  return before.filter((t) => now.has(t.id) && now.get(t.id) !== t.status).map(({ id, status }) => ({ id, status }));
+}
+
 /** What `toast` is given after "Not marked yet" is answered. One tap answers it, so one tap takes it back. */
 export function markedToast(status, page, undo) {
   const sent = status === 'submitted';

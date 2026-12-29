@@ -761,7 +761,8 @@ class WeeklyClassTests(unittest.TestCase):
 
     def test_deadlines_that_share_a_title_are_not_taken_for_classes(self):
         for title in ("Essay deadline", "Submission", "Submit lab", "Problem sheet", "Reading response", "Coursework",
-                      "Essay draft", "Worksheet 3", "Test", "Class test", "Viva", "Hand in"):
+                      "Essay draft", "Worksheet 3", "Test", "Class test", "Viva", "Hand in", "Lab exam", "Lab quiz",
+                      "Lab midterm", "Lab final", "Lab test", "Practical test"):
             with self.subTest(title):
                 text = vevents(*(CRLF.join((f"UID:{d}@x", f"SUMMARY:ICSX 100 {title}", f"DTSTART:202701{d}T090000",
                                             f"DTEND:202701{d}T100000")) for d in ("04", "11")))

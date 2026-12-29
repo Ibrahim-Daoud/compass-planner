@@ -696,12 +696,14 @@ _MEETING_NUMBER = re.compile(r"\b(lecture|tutorial|seminar|workshop|practical|la
 
 # Two of these with one title are still work to hand in or sit, not a class. The second kind can also name what a
 # class is about ("Essay workshop").
-_DEADLINE_WORD = re.compile(r"\b(deadline|submission|submit|hand[- ]?in|turn[- ]?in|class test)\b", re.IGNORECASE)
+_DEADLINE_WORD = re.compile(r"\b(deadline|submission|submit|hand[- ]?in|turn[- ]?in|(?:class|lab|practical) test)\b", re.IGNORECASE)
 _WORK_WORD = re.compile(r"\b(test|viva|coursework|essay|worksheet|problem sheet|draft|response)\b", re.IGNORECASE)
 _CLASS_WORD = re.compile(r"\b(lecture|tutorial|seminar|workshop|practical|class|session|lab|laboratory)\b", re.IGNORECASE)
 
 
 def _reads_as_work(title: str) -> bool:
+    if guess_type(clean_title(title)) in ("quiz", *engine.EXAM_TYPES):      # "Lab exam" has "lab" in it, but is no class
+        return True
     return bool(_DEADLINE_WORD.search(title) or (_WORK_WORD.search(title) and not _CLASS_WORD.search(title)))
 
 

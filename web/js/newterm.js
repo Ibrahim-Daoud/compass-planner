@@ -1,7 +1,7 @@
 // The "Start a new term" dialog: old term, what to archive, new dates. Nothing changes until the last button.
 
 import { courseName } from './rolekit.js';
-import { api, refreshCourses, refreshSettings } from './api.js';
+import { api, serverText, refreshCourses, refreshSettings } from './api.js';
 import { store } from './store.js';
 import { h, mount, button, input, field, checkbox, modal, toast, errorMessage, uid, loading } from './ui.js';
 import { navigate } from './app.js';
@@ -85,7 +85,7 @@ export function openNewTerm({ onDone } = {}) {
   }
 
   function showServerError(err) {
-    const { field: key, text } = errorField(errorMessage(err));
+    const { field: key, text } = errorField(serverText(err) || errorMessage(err));
     if (key) {
       show(STEP_OF[key]);
       setError(errors[key], text);

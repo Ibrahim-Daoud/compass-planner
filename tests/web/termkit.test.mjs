@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ApiError, serverText } from '../../web/js/api.js';
 import { rolloverBody, validateRollover, errorField, workAhead, summaryLines, snoozeRecord, isSnoozed, archivedOfTerm } from '../../web/js/termkit.js';
 
 const form = {
@@ -28,6 +29,9 @@ test('validateRollover passes a good body and names each bad field', () => {
 
 test('errorField reads the field from a server message', () => {
   assert.deepEqual(errorField('name: is required'), { field: 'name', text: 'is required' });
+  const sent = new ApiError('Start must be after the end.', { status: 400, data: { error: 'start: must be after the end' } });
+  assert.deepEqual(errorField(serverText(sent)), { field: 'start', text: 'must be after the end' });     // not the reworded one
+  assert.equal(serverText(new ApiError('Compass server is not reachable.')), 'Compass server is not reachable.');
   assert.deepEqual(errorField('Compass server is not reachable.'),
     { field: null, text: 'Compass server is not reachable.' });
 });
