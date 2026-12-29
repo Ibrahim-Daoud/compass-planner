@@ -67,6 +67,17 @@ export function courseRowsToPayloads(rows, existingCodes = [], { kind, missing =
   return { courses, errors };
 }
 
+/** Why the course form should not save: another current course you take has this code and type (a lab may share its
+ * lecture's code; an archived one may be taken again; a teacher may run two sections). `editing` is the course being
+ * changed, if any. */
+export function duplicateCodeProblem({ code, kind, archived }, courses, editing = null) {
+  const key = (v) => String(v ?? '').trim().toLowerCase();
+  const unchanged = editing && !editing.archived && key(editing.code) === key(code) && editing.kind === kind;
+  if (!isStudyKind(kind) || archived || unchanged) return null;
+  const same = (courses || []).find((c) => !c.archived && c.id !== editing?.id && c.kind === kind && key(c.code) === key(code));
+  return same ? `You already have ${same.code} of this type. Open that one, or give this one a different code.` : null;
+}
+
 // ---------------------------------------------------------------- the last step
 
 /** What the last setup screen says. Someone who already added courses or projects is sent to them, not told Compass is empty. */
@@ -119,9 +130,12 @@ export function examRowsToPayloads(rows, { today = '' } = {}) {
 
 const CLASS_LABEL = { lecture: 'Lecture', lab: 'Lab', teaching: 'Class' };
 
+/** Classes a calendar file listed one date at a time: they stand for a course's class times like weekly ones. */
+export const datedClasses = (events) => (events || []).filter((e) => e.recurrence !== 'weekly' && e.source_uid);
+
 /** One entry per course (taken or taught) that is not archived and has no weekly class yet. */
 export function classesToAsk(courses, events) {
-  const have = new Set(events.filter((e) => e.recurrence === 'weekly' && CLASS_LABEL[e.kind]).map((e) => e.course_id));
+  const have = new Set(events.filter((e) => (e.recurrence === 'weekly' || e.source_uid) && CLASS_LABEL[e.kind]).map((e) => e.course_id));
   return courses.filter((c) => !c.archived && !isWorkKind(c.kind) && !have.has(c.id))
     .map((c) => ({ courseId: c.id, code: c.code, kind: CLASS_LABEL[c.kind] ? c.kind : 'lecture' }));
 }

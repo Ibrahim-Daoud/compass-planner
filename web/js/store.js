@@ -1,7 +1,7 @@
 // store.js: tiny cached app state + pub/sub. Pure (no DOM, no fetch), so it is unit-testable.
 //
 // State keys filled at boot from GET /api/bootstrap:
-//   settings, courses, people, today, now, onboarding
+//   settings, courses, people, today, now, onboarding, backupsDir, dataDamaged, goodBackup
 // Topics views can emit/listen to after writes:
 //   'tasks' 'events' 'assessments' 'courses' 'settings' 'dayplan' 'attendance'
 //   'focus' 'decisions' 'people' 'flashcards' 'reviews' 'opportunities' 'resources'
@@ -13,6 +13,11 @@ import { logicalToday, now as nowStr } from './dates.js';
 export function withoutArchived(rows, courses) {
   const gone = new Set((courses || []).filter((c) => c.archived).map((c) => c.id));
   return (rows || []).filter((r) => !gone.has(r.course_id));
+}
+
+/** The archived courses, by code: hidden from the lists, but a student must be able to open one and bring it back. */
+export function archivedOnly(courses) {
+  return (courses || []).filter((c) => c.archived).sort((a, b) => String(a.code).localeCompare(String(b.code)));
 }
 
 export function createStore(initial = {}) {
@@ -87,9 +92,9 @@ export const store = createStore();
  * (GET /api/today without ?date=). Until sleep_time (when it is after midnight) it is
  * still yesterday. Every view that needs "today" calls this, never dates.todayStr().
  */
-/** The first day of the week: 0 = Sunday, 1 = Monday (setting week_start, Monday for a new install). */
+/** The first day of the week: 0 = Sunday, 1 = Monday, 6 = Saturday (setting week_start, Monday for a new install). */
 export function weekStartDay(settings = store.get('settings') || {}) {
-  return settings.week_start === 0 ? 0 : 1;
+  return [0, 6].includes(settings.week_start) ? settings.week_start : 1;
 }
 
 export function currentDay(nowValue = nowStr(), settings = store.get('settings') || {}) {

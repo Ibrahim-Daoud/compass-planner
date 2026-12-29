@@ -280,3 +280,12 @@ test('a wide table scrolls inside its own box instead of widening the page on a 
   assert.match(rule, /overflow-x:\s*auto/);
   assert.match(rule, /position:\s*relative/);          // or the hidden "Actions" header escapes the scroll box
 });
+
+test('the days shaded as off are the ones that are not class days, wherever the weekend falls', () => {
+  const week = ['2027-01-03', '2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08', '2027-01-09'];   // Sunday first
+  const off = (days) => week.map((d) => K.isDayOff(d, days));
+  assert.deepEqual(off([1, 2, 3, 4, 5]), [true, false, false, false, false, false, true]);
+  assert.deepEqual(off([0, 1, 2, 3, 4]), [false, false, false, false, false, true, true]);
+  assert.deepEqual(off([]), [false, false, false, false, false, false, false]);       // none set: nothing is greyed
+  assert.deepEqual(off(undefined), off([]));
+});

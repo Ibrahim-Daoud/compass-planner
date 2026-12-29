@@ -2,28 +2,29 @@
 // notifications, theme, allowed folders, Moodle (connect, V3 step 4), and data (export/import .ics, backup).
 // Each control saves itself on change (PATCH /api/settings with one key).
 
-import { api, saveSettings } from '../api.js';
-import { store, currentDay } from '../store.js';
+import { api, saveSettings, refreshCourses } from '../api.js';
+import { store, currentDay, weekStartDay } from '../store.js';
 import {
   h, mount, button, iconButton, chip, card, pageHeader, errorState, loading, toast, input,
   selectEl, switchEl, segmented, daysPicker, icon, copyText, plural, linkButton, textarea, details,
-  confirmDialog, field,
+  confirmDialog, field, formDialog,
 } from '../ui.js';
 import * as D from '../dates.js';
 import { getTheme, setTheme } from '../app.js';
 import { notificationState, enableNotifications, testReminder } from '../reminders.js';
-import { importAdded, importHeadline, importNotes } from '../icskit.js';
+import { coursesFromImport, importAdded, importHeadline, importNotes, unmatchedText } from '../icskit.js';
+import { courseRowsToPayloads } from '../setupcourses.js';
 import * as M from '../moodlekit.js';
 import * as A from '../alertskit.js';
 import * as I from '../inboundkit.js';
 import * as P from '../prayerkit.js';
 import { openMoodleCheck } from '../moodlediff.js';
-import { modulesOf, MODULE_LABELS, prayerShown, prayerPatch } from '../modulekit.js';
+import { modulesOf, MODULE_LABELS, prayerShown, prayerPatch, routeVisible } from '../modulekit.js';
 import { navigate } from '../app.js';
 import { roleCard } from '../rolecard.js';
 import { openNewTerm } from '../newterm.js';
 import { archivedOfTerm } from '../termkit.js';
-import { words, roleOf, capital, phrases, settingsSections, leadShown, isWorkKind } from '../rolekit.js';
+import { words, roleOf, capital, phrases, settingsSections, leadShown, isWorkKind, ownTitle } from '../rolekit.js';
 
 const SECTIONS = [
   { id: 'general', label: 'General' },
@@ -655,7 +656,7 @@ export async function render(root, ctx) {
     }));
 
     const weekSt = status();
-    const weekStartSel = selectEl([{ value: 1, label: 'Monday' }, { value: 0, label: 'Sunday' }], s.week_start === 0 ? 0 : 1, { 'aria-label': 'Week starts on', style: 'max-width:170px' });
+    const weekStartSel = selectEl([{ value: 1, label: 'Monday' }, { value: 6, label: 'Saturday' }, { value: 0, label: 'Sunday' }], weekStartDay(s), { 'aria-label': 'Week starts on', style: 'max-width:170px' });
     weekStartSel.addEventListener('change', () => saveKey('week_start', Number(weekStartSel.value), weekSt));
 
     const theme = segmented({
@@ -739,7 +740,7 @@ export async function render(root, ctx) {
         h('a.btn.btn-secondary.btn-sm', { href: '/api/backup/download', download: '' }, icon('download'), h('span.btn-label', 'Download backup'))),
       h('div.setting-row',
         h('div.setting-text', h('span.setting-label', 'Restore from a file'),
-          h('span.setting-hint', 'Use a file downloaded from Compass above, or one from the backups folder. Only Compass databases are accepted.')),
+          h('span.setting-hint.wrap-anywhere', `Use a file downloaded from Compass above, or one from the backups folder${store.get('backupsDir') ? ` (${store.get('backupsDir')})` : ''}. Only Compass databases are accepted.`)),
         h('div.setting-control', { style: { flexDirection: 'column', alignItems: 'stretch' } },
           fileIn, h('div.row-end', button('Restore', restore, { size: 'sm', variant: 'danger', icon: 'upload' })))),
       out,
@@ -1036,7 +1037,7 @@ export async function render(root, ctx) {
     async function runImport() {
       const file = fileIn.files && fileIn.files[0];
       if (!file) {
-        toast('Choose the .ics file you exported from Moodle first.', { tone: 'warn' });
+        toast('Choose an .ics calendar file first.', { tone: 'warn' });
         return;
       }
       const text = await file.text();
@@ -1046,14 +1047,44 @@ export async function render(root, ctx) {
       store.emit('assessments');
       if (res.classes) store.emit('events');
       const unmatched = res.unmatched || [];
+      // Courses the file names that are not here yet (never when everything unmatched was sent to one course).
+      const found = courseSel.value ? [] : coursesFromImport(unmatched, roleOf(s), store.courses().map((c) => c.code));
+      const triage = routeVisible('triage', store.get('settings') || s);
+      // The suggestions come from event names, so they are shown to be checked before anything is added.
+      const addFound = async () => {
+        const saved = await formDialog({
+          title: `Add ${containers} and import again`,
+          description: `Check each one. Keep the code as the calendar writes it, so its items can be matched. Clear a code to leave that ${container} out.`,
+          fields: found.flatMap((c, i) => [
+            { name: `code_${i}`, label: 'Code', type: 'text' },
+            { name: `title_${i}`, label: 'Title', type: 'text' },
+          ]),
+          values: Object.fromEntries(found.flatMap((c, i) => [[`code_${i}`, c.code], [`title_${i}`, ownTitle(c)]])),
+          submitLabel: 'Add and import',
+          onSubmit: async (v) => {
+            const rows = found.map((c, i) => ({ code: v[`code_${i}`] || '', title: v[`code_${i}`] ? v[`title_${i}`] : '' }));
+            const { courses, errors } = courseRowsToPayloads(rows, store.courses().map((c) => c.code), { kind: found[0].kind });
+            if (errors.length) throw new Error(errors.join('. '));
+            if (!courses.length) throw new Error(`Keep at least one code, or press Cancel.`);
+            try {
+              for (const course of courses) await api.post('courses', course);
+            } finally {
+              await refreshCourses();
+            }
+          },
+        });
+        if (saved) await runImport();
+      };
       mount(result, h('div.callout.callout-accent', icon('check'),
         h('div.stack-sm.grow',
           h('span.strong', importHeadline(res)),
           ...[...importAdded(res), ...importNotes(res)].map((note) => h('span.small', note)),
           unmatched.length ? h('div.stack-xs',
-            h('span.small', `${plural(unmatched.length, 'item')} could not be matched to a ${container}. Pick a default ${container} above and import again, or add them in Triage.`),
-            h('ul.small.muted', unmatched.slice(0, 8).map((u) => h('li', typeof u === 'string' ? u : (u.summary || u.title || JSON.stringify(u)))))) : null,
-          h('div.row', linkButton('Review deadlines in Triage', '#/triage?step=3', { size: 'sm' })))));
+            h('span.small', unmatchedText(unmatched.length, { container, triage, none: !store.courses().length })),
+            h('ul.small.muted', unmatched.slice(0, 8).map((u) => h('li', typeof u === 'string' ? u : (u.summary || u.title || JSON.stringify(u))))),
+            found.length ? h('div.row', button(`Add ${found.map((c) => c.code).join(', ')} and import again…`, addFound, { size: 'sm', variant: 'primary' })) : null) : null,
+          h('div.row', triage ? linkButton('Review deadlines in Triage', '#/triage?step=3', { size: 'sm' })
+            : linkButton('Open Calendar', '#/calendar', { size: 'sm' })))));
       toast('Calendar imported.', { tone: 'success' });
     }
 
@@ -1068,7 +1099,7 @@ export async function render(root, ctx) {
           h('a.btn.btn-ghost.btn-sm', { href: '/api/export.ics?scope=academic', download: '' }, h('span.btn-label', `${mainWork} only`)))),
       h('div.setting-row',
         h('div.setting-text', h('span.setting-label', 'Import a calendar (.ics)'),
-          h('span.setting-hint', `From a course site or calendar app (in Moodle: Calendar, then Export calendar). Items are matched to ${containers} by code; re-importing updates them.`)),
+          h('span.setting-hint', txt.importHint)),
         h('div.setting-control', { style: { flexDirection: 'column', alignItems: 'stretch' } },
           fileIn, courseSel,
           h('div.row-end', button('Import', runImport, { size: 'sm', variant: 'primary', icon: 'upload' })))),
@@ -1079,7 +1110,8 @@ export async function render(root, ctx) {
           button('Back up now', async () => {
             const res = await api.post('backup', {});
             mount(backupOut, h('div.row', h('code.small.wrap-anywhere', res.path), iconButton('copy', 'Copy backup path', () => copyText(res.path), { size: 'sm' })));
-            toast('Backup saved.', { tone: 'success' });
+            if (res.damaged) toast('Your data file is damaged, so this copy is not a good backup. Restore an older one.', { tone: 'error' });
+            else toast('Backup saved.', { tone: 'success' });
           }, { size: 'sm' }),
           backupOut)),
       row('Version', null, healthEl),

@@ -5,7 +5,7 @@
 //   datetime  "YYYY-MM-DDTHH:MM"   (seconds tolerated on input, never produced)
 // Arithmetic treats wall time as if it were UTC ("wall ms"), so results never
 // depend on the machine's time zone or DST rules.
-// Day of week everywhere: 0 = Sunday ... 6 = Saturday. Weeks start on the week_start setting (0 = Sunday, 1 = Monday), passed in by callers.
+// Day of week everywhere: 0 = Sunday ... 6 = Saturday. Weeks start on the week_start setting (0 = Sunday, 1 = Monday, 6 = Saturday), passed in by callers.
 
 export const DOW_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const DOW_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -130,13 +130,13 @@ export function dayOfWeek(s) {
   return Number.isNaN(ms) ? NaN : new Date(ms).getUTCDay();
 }
 
-/** The first day of the week (start: 0 = Sunday, 1 = Monday) on or before the given date. */
+/** The first day of the week (start: 0 = Sunday, 1 = Monday, 6 = Saturday) on or before the given date. */
 export function weekStart(s, start = 0) {
   const d = datePart(s);
   return addDays(d, -((dayOfWeek(d) - start + 7) % 7));
 }
 
-/** Seven date strings for the week containing s, beginning on `start` (0 = Sunday, 1 = Monday). */
+/** Seven date strings for the week containing s, beginning on `start` (0 = Sunday, 1 = Monday, 6 = Saturday). */
 export function weekDays(s, start = 0) {
   const first = weekStart(s, start);
   return Array.from({ length: 7 }, (_, i) => addDays(first, i));

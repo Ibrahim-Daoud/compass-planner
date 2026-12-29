@@ -1,5 +1,6 @@
 // The "Start a new term" dialog: old term, what to archive, new dates. Nothing changes until the last button.
 
+import { courseName } from './rolekit.js';
 import { api, refreshCourses, refreshSettings } from './api.js';
 import { store } from './store.js';
 import { h, mount, button, input, field, checkbox, modal, toast, errorMessage, uid, loading } from './ui.js';
@@ -106,7 +107,7 @@ export function openNewTerm({ onDone } = {}) {
       preview.containers.length
         ? h('p.small.muted', 'Ticked courses are archived: hidden from your lists, never deleted.')
         : h('p.small.muted', 'There is no course to archive.'),
-      preview.containers.map((c) => tick(archive, c.id, c.archive, [c.code, c.title].filter(Boolean).join(' · '),
+      preview.containers.map((c) => tick(archive, c.id, c.archive, courseName(c),
         workAhead(c), c.upcoming.length ? 'Has deadlines still ahead. Archiving hides them.' : null)),
       preview.loose_events.length ? h('p.small.muted', 'Weekly events without a course. Tick the ones that stop too.') : null,
       preview.loose_events.map((e) => tick(stop, e.id, false, e.title)));

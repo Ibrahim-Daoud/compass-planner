@@ -1,4 +1,4 @@
-// Triage: the 48-hour academic audit wizard.
+// Triage: the academic audit wizard, one course at a time.
 //   1. Audit each course (standing, attendance, DN, missed work, next deadline, next action)
 //   2. Instructor contact list with email drafts (copy only, never sends)
 //   3. Deadline review
@@ -6,6 +6,7 @@
 // Progress (current step, emails marked sent, your name for drafts) lives in localStorage;
 // everything else is saved to the server.
 
+import { courseName, ownTitle } from '../rolekit.js';
 import { api, asList, refreshCourses, saveSettings } from '../api.js';
 import { readProfile, profilePatch } from '../profilekit.js';
 import { store, currentDay, weekStartDay, withoutArchived } from '../store.js';
@@ -15,7 +16,7 @@ import {
   iconButton, copyText, textarea, local, plural, labelFor, STANDINGS, ASSESSMENT_TYPES, progressBar,
 } from '../ui.js';
 import * as D from '../dates.js';
-import { isInProgress, studyOnly, takenCourses } from '../examkit.js';
+import { CURRENT_GRADE_FIELD, isInProgress, studyOnly, takenCourses } from '../examkit.js';
 import { saveDayPlan, focusHref, reasonsList, scorePill, taskMeta } from '../taskkit.js';
 
 const STEPS = [
@@ -85,7 +86,7 @@ export async function render(root, ctx) {
     const audited = list.filter(isAudited).length;
     return h('div.stack',
       pageHeader({
-        eyebrow: '48-hour academic audit',
+        eyebrow: 'Course by course',
         title: 'Triage',
         subtitle: 'Go course by course. "Not sure yet" is a fine answer. Write what you know and move on.',
         actions: [h('div.stack-xs', { style: { minWidth: '180px' } },
@@ -123,7 +124,7 @@ export async function render(root, ctx) {
       body);
   }
 
-  mount(root, pageHeader({ title: 'Triage', eyebrow: '48-hour academic audit' }), loading('Loading courses', { lines: 6 }));
+  mount(root, pageHeader({ title: 'Triage', eyebrow: 'Course by course' }), loading('Loading courses', { lines: 6 }));
   await loadAll();
   if (ctx.signal.aborted) return undefined;
   draw();
@@ -151,7 +152,7 @@ export async function render(root, ctx) {
       h('span.course-dot', { style: { background: c.color || 'var(--text-3)' }, 'aria-hidden': 'true' }),
       h('span.course-pick-main',
         h('span.course-pick-code', c.code),
-        h('span.course-pick-sub', c.title)),
+        ownTitle(c) ? h('span.course-pick-sub', c.title) : null),
       isAudited(c) ? h('span.course-pick-state', { title: 'Audited' }, icon('check', { size: 14, label: 'Audited' }))
         : (r && r.level !== 'unknown' ? riskChip(r.level) : null));
     }));
@@ -168,7 +169,7 @@ export async function render(root, ctx) {
 
     const standingForm = buildForm([
       { name: 'standing', label: 'How is it going?', type: 'select', options: STANDINGS },
-      { name: 'current_grade', label: 'Current grade (%)', type: 'number', min: 0, max: 100, step: 0.5, placeholder: 'If you know it' },
+      { ...CURRENT_GRADE_FIELD, placeholder: 'If you know it' },
       { name: 'standing_note', label: 'What you know', type: 'textarea', rows: 2, placeholder: 'e.g. "Missed 2 labs, midterm went OK"' },
     ], course);
     const attendanceForm = buildForm([
@@ -305,7 +306,7 @@ export async function render(root, ctx) {
     }
 
     return card({
-      title: `${course.code} · ${course.title}`,
+      title: courseName(course),
       subtitle: [course.instructor, course.crn ? `CRN ${course.crn}` : null, course.kind === 'lab' ? 'Lab' : null].filter(Boolean).join(' · ') || null,
       actions: r ? [riskChip(r.level, { reasons: r.reasons })] : null,
       body: h('div.stack-lg',
@@ -407,7 +408,7 @@ export async function render(root, ctx) {
         '',
         salutation(c),
         '',
-        `I hope you are well. I'm ${name}${idPart}, a student in ${c.code} ${c.title}${crn}.`,
+        `I hope you are well. I'm ${name}${idPart}, a student in ${courseName(c, ' ')}${crn}.`,
         `I received ${c.dn_warnings > 1 ? `${c.dn_warnings} attendance warnings` : 'an attendance warning'}, and I want to make sure I stay within the limit for the rest of the term.`,
         'Could you confirm how many absences are recorded for me, and whether any of them can be reviewed? I can share documentation for any excused absences.',
         'I am attending every remaining class.',
@@ -421,7 +422,7 @@ export async function render(root, ctx) {
         '',
         salutation(c),
         '',
-        `I'm ${name}${idPart}, a student in ${c.code} ${c.title}${crn}.`,
+        `I'm ${name}${idPart}, a student in ${courseName(c, ' ')}${crn}.`,
         `I missed ${what}, and I take responsibility for that.`,
         'Is there any way to make it up, or an alternative I could complete? If not, I would appreciate knowing so I can plan around it.',
         'I am keeping up with the course from now on and can come to office hours if that is easier.',
@@ -433,7 +434,7 @@ export async function render(root, ctx) {
       '',
       salutation(c),
       '',
-      `I'm ${name}${idPart}, a student in ${c.code} ${c.title}${crn}.`,
+      `I'm ${name}${idPart}, a student in ${courseName(c, ' ')}${crn}.`,
       'I want to make sure I am on track in your course. Could you let me know my current standing, and anything I should focus on before the next assessment?',
       ...sign,
     ].join('\n');
@@ -498,7 +499,7 @@ export async function render(root, ctx) {
 
     return card({
       title: `${c.code} · ${c.instructor || 'Instructor'}`,
-      subtitle: c.title,
+      subtitle: ownTitle(c) || null,
       actions: [sent ? chip(`Sent ${D.formatDate(sent, 'dm')}`, { tone: 'success', icon: 'check' }) : null],
       body: h('div.stack',
         h('div.row', reasons.map((r) => chip(r.text, { tone: r.kind === 'dn' ? 'warn' : 'neutral' }))),
@@ -635,7 +636,7 @@ export async function render(root, ctx) {
           h('span', `No upcoming deadline recorded for ${missing.map((c) => c.code).join(', ')}. Add what you know, or import a calendar file (.ics) in Settings.`),
           h('div.row',
             button('Add deadline', () => addDeadline(), { size: 'sm', icon: 'plus' }),
-            linkButton('Import Moodle .ics', '#/settings?section=data', { size: 'sm', variant: 'ghost' })))) : null,
+            linkButton('Import a calendar (.ics)', '#/settings?section=data', { size: 'sm', variant: 'ghost' })))) : null,
       pastOpen.length ? card({
         title: 'Past due but still open',
         subtitle: 'Update each one: submitted, missed, or a new date.',

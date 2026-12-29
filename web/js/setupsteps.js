@@ -5,8 +5,9 @@
 import { api, asList, refreshCourses } from './api.js';
 import { store, currentDay, weekStartDay } from './store.js';
 import * as D from './dates.js';
-import { h, mount, button, field, input, selectEl, daysPicker, uid } from './ui.js';
+import { h, mount, button, field, input, selectEl, daysPicker, uid, toast } from './ui.js';
 import { ROLE_CHOICES } from './rolekit.js';
+import { coursesFromImport, wizardImportMessage } from './icskit.js';
 import { blankRows, classesStart, courseRowsToPayloads, officeRowsToPayloads, routineRowsToPayloads } from './setupcourses.js';
 
 /** "What will you use Compass for?": three radio buttons. */
@@ -80,11 +81,38 @@ export function containersStep(wiz, key) {
   }
   drawRows();
 
+  // A teaching timetable can stand in for the rows above and the class times of the next step.
+  const fileIn = key === 'teaching'
+    ? input({ type: 'file', accept: '.ics,text/calendar', 'aria-label': 'Choose an .ics calendar file', style: 'height:auto;padding:6px' })
+    : null;
+  let suggested = false;       // offer the file's courses once, so what is left over never holds the step
+
+  async function importFile(file) {
+    const res = await api.post('import/ics', { text: await file.text() });
+    store.emit('assessments');
+    if (res.classes) store.emit('events');
+    const found = suggested ? [] : coursesFromImport(res.unmatched, 'instructor', store.courses().map((c) => c.code));
+    if (found.length) {
+      suggested = true;
+      wiz.draft[key] = rows;
+      rows.splice(0, rows.length, ...found.map(({ code, title }) => ({ ...blankRows(1)[0], code, title })));
+      drawRows();
+      throw new Error(`The file names ${found.length === 1 ? 'a course' : `${found.length} courses`} you have not added. `
+        + 'Check the rows above, then press Continue to add them and import the file again.');
+    }
+    const { text: said, tone } = wizardImportMessage(res);
+    toast(said, { tone, timeout: tone === 'success' ? undefined : 0 });
+  }
+
   wiz.shell(wiz.step(key), text.lead,
     [
       existing.length ? h('p.small.muted', `Already added: ${existing.join(', ')}.`) : null,
       list,
       button(text.another, () => { rows.push(blankRows(1)[0]); drawRows(); }, { variant: 'ghost', size: 'sm' }),
+      fileIn ? h('div.stack-xs',
+        h('span.field-label', 'Or import your teaching timetable (.ics)'),
+        fileIn,
+        h('p.field-hint', 'From your university or calendar app. Courses it names that you have not added are filled in above for you to check.')) : null,
     ],
     wiz.nav({
       onNext: async () => {
@@ -97,7 +125,9 @@ export function containersStep(wiz, key) {
         } finally {
           if (made) await refreshCourses();      // a retry after a failure must not add the same one twice
         }
-        if (courses.length) wiz.draft[key] = blankRows();
+        if (courses.length) { rows.splice(0, rows.length, ...blankRows()); drawRows(); }      // a retry must not add them again
+        const file = fileIn && fileIn.files && fileIn.files[0];
+        if (file) await importFile(file);
       },
     }));
 }
@@ -131,7 +161,7 @@ export function officeHours(known) {
     body: h('div.stack-sm',
       h('h2.h4', 'Office hours'),
       h('p.small.muted', 'Optional. Use the second line if another day has a different time.'),
-      rows.map((r) => h('div.setup-class-row', r.days, h('div.setup-class-times', r.start, r.end, r.location)))),
+      rows.map((r) => h('div.setup-class-row', r.days, h('div.setup-class-times', field('Starts', r.start), field('Ends', r.end), field('Room', r.location))))),
     read: (from, until) => officeRowsToPayloads(rows.map((r) => ({ ...typed(r), location: r.location.value })), { from, until }),
   };
 }
@@ -150,7 +180,7 @@ export async function routinesStep(wiz) {
     'Things that happen every week, so Today plans around them. Leave this empty to skip it.',
     [
       mine.length ? h('p.small.muted', `Already weekly: ${mine.map((e) => e.title).join(', ')}.`) : null,
-      rows.map((r) => h('div.setup-class-row', h('div.setup-routine-head', r.title, r.kind), r.days, h('div.setup-class-times', r.start, r.end))),
+      rows.map((r) => h('div.setup-class-row', h('div.setup-routine-head', r.title, r.kind), r.days, h('div.setup-class-times', field('Starts', r.start), field('Ends', r.end)))),
     ],
     wiz.nav({
       onNext: async () => {

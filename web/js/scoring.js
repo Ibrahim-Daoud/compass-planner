@@ -2,7 +2,7 @@
 // server does not send a score (e.g. the Tasks list). Pure; unit-tested in tests/web.
 // When an API object already carries `score` and `reasons`, prefer those.
 
-import { diffMinutes, now as nowStr } from './dates.js';
+import { diffDays, diffMinutes, now as nowStr } from './dates.js';
 
 export const CATEGORY_WEIGHT = {
   academic: 1.0, research: 0.8, club: 0.65, personal: 0.6,
@@ -19,11 +19,11 @@ const CONSEQUENCE_REASON = {
   1: 'Nice to have',
 };
 
-/** Same wording as engine._when_phrase. */
-export function whenPhrase(hours) {
+/** Same wording as engine._when_phrase: from two days on, `days` counts calendar days. */
+export function whenPhrase(hours, days = Math.round(hours / 24)) {
   if (hours < 1) return 'within the hour';
   if (hours < 48) return `in ${Math.round(hours)} h`;
-  return `in ${Math.round(hours / 24)} days`;
+  return `in ${days} days`;
 }
 
 /** Urgency 0..1 and a reason string (or null) from the task's due time. */
@@ -33,7 +33,7 @@ export function urgency(due, now = nowStr()) {
   const hours = diffMinutes(now, target) / 60;
   if (Number.isNaN(hours)) return { value: 0.25, reason: 'No due date' };
   if (hours <= 0) return { value: 1.0, reason: 'Overdue' };
-  const reason = `Due ${whenPhrase(hours)}`;
+  const reason = `Due ${whenPhrase(hours, diffDays(now, target))}`;
   if (hours <= 24) return { value: 0.95, reason };
   if (hours <= 72) return { value: 0.8, reason };
   if (hours <= 168) return { value: 0.55, reason };

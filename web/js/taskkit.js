@@ -10,7 +10,7 @@ import {
   h, chip, categoryChip, courseChip, dueChip, toast, formDialog, confirmDialog, modal, button,
   CATEGORIES, TASK_KINDS, CONSEQUENCES, icon, copyText, labelFor, local,
 } from './ui.js';
-import { words, roleOf, capital, taskKinds, defaultTaskKind, roleReason } from './rolekit.js';
+import { words, roleOf, capital, taskKinds, defaultTaskKind, roleReason, courseName } from './rolekit.js';
 import {
   durationLabel, formatDate, dayOfWeek, DOW_LONG, diffDays, now as nowStr, datePart,
 } from './dates.js';
@@ -28,7 +28,7 @@ export function focusHref(task, minutes) {
 
 export function courseOptions({ empty, keep } = {}) {
   const none = empty ?? `No ${words(store.get('settings')).container}`;
-  return [{ value: '', label: none }, ...store.courses({ keep }).map((c) => ({ value: c.id, label: `${c.code} · ${c.title}${c.archived ? ' (archived)' : ''}` }))];
+  return [{ value: '', label: none }, ...store.courses({ keep }).map((c) => ({ value: c.id, label: `${courseName(c)}${c.archived ? ' (archived)' : ''}` }))];
 }
 
 const toIdOrNull = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
@@ -118,9 +118,17 @@ export async function completeTask(task) {
   const res = await api.post(`tasks/${task.id}/complete`, {});
   rememberNextTask(task.id, res && res.next_task);
   store.emit('tasks', { action: 'complete', task: res });
-  const line = DONE_LINES[(Number(task.id) || 0) % DONE_LINES.length];
-  toast(task.recur === 'weekly' ? `${line} Next week's copy is ready.` : line, { tone: 'success' });
+  toast(...completionToast({ ...task, ...res }));
   return res;
+}
+
+/** What `toast` is given once a task is done: a line, and Undo for a tick made by mistake. */
+export function completionToast(task, reopen = reopenTask) {
+  const line = DONE_LINES[(Number(task.id) || 0) % DONE_LINES.length];
+  const undo = async () => {
+    try { await reopen(task); } catch (err) { toast(err.message, { tone: 'error' }); }
+  };
+  return [task.recur === 'weekly' ? `${line} Next week's copy is ready.` : line, { tone: 'success', action: { label: 'Undo', onClick: undo } }];
 }
 
 /** The spawned weekly copy of `task`, remembered or (if we never saw it) found by title. */

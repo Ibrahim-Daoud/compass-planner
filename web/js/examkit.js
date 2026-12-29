@@ -3,7 +3,7 @@
 // Input: the assessments (GET /api/assessments?status=upcoming) and the study tasks (GET /api/tasks?kind=study),
 // both as the API returns them. The study sessions are the ones the exam runway plans (assessment_id set, kind study).
 
-import { addMinutes, diffDays, diffMinutes, isDateStr } from './dates.js';
+import { addMinutes, diffDays, diffMinutes, formatDate, isDateStr } from './dates.js';
 import { isStudyKind } from './rolekit.js';
 
 export const EXAM_TYPES = ['exam', 'midterm', 'final'];
@@ -27,6 +27,34 @@ export function studyOnly(rows, courses) {
 export function showsDueChip(course, a, now) {
   return isStudyKind(course?.kind) || a.due >= now || isInProgress(a, now);
 }
+/** The line under a course's assessments: what the weights add up to, or null when none is entered. */
+export function weightNote(rows) {
+  const total = Math.round((rows || []).reduce((n, a) => n + (Number(a.weight) || 0), 0) * 10) / 10;
+  if (!total) return null;
+  if (total <= 100) return `Weights entered add up to ${total}%.`;
+  return `Weights entered add up to ${total}%, more than the whole course. Check them, unless there are bonus marks.`;
+}
+
+/** The grade typed by hand, on the course form and in Triage. Grading scales differ, so no unit is assumed. */
+export const CURRENT_GRADE_FIELD = {
+  name: 'current_grade', label: 'Current grade', type: 'number', min: 0, max: 1000, step: 'any',
+  hint: 'A number on your own scale: percent, points or GPA. Put a letter grade in the note.',
+};
+
+const graded = (v) => v.status === 'graded';
+
+/** The mark of a graded assessment, on the course page and in the Calendar's dialog. */
+export const SCORE_FIELDS = [
+  { name: 'score', label: 'Score', type: 'number', min: 0, step: 'any', show: graded },
+  { name: 'max_score', label: 'Out of', type: 'number', min: 0, step: 'any', show: graded, validate: (v) => (v === null || v > 0 ? null : 'Out of must be more than 0.') },
+];
+
+/** What to say after saving an upcoming date that falls before the term, usually a wrong year. It is still saved. */
+export function beforeTermWarning({ due, status }, termStart) {
+  if (status !== 'upcoming' || !termStart || !due || due.slice(0, 10) >= termStart) return null;
+  return `Saved, but that date is before the term started (${formatDate(termStart, 'dmy')}). Check the year.`;
+}
+
 const DEFAULT_HORIZON = 21;
 const NEAR_DAYS = 3;
 
@@ -53,6 +81,11 @@ export function isInProgress(a, now) {
 /** The ids of the exams running now, for lists that hold tasks: their prep is not "past due" while the exam is on. */
 export function runningExamIds(assessments, now) {
   return new Set((assessments || []).filter((a) => isInProgress(a, now)).map((a) => a.id));
+}
+
+/** Assessments over but still "upcoming" (mirrors engine.past_due_assessments): their prep is settled by marking them, not by a new date. */
+export function awaitingMarkIds(assessments, now, courses = []) {
+  return new Set(studyOnly(assessments, courses).filter((a) => a.status === 'upcoming' && !a.postponed && typeof a.due === 'string' && examEnd(a) < now).map((a) => a.id));
 }
 
 /** "In progress until 11:00". */

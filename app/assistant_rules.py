@@ -38,7 +38,8 @@ from app import recurrence as rc
 
 MAX_CHOICES = 5
 
-DIDNT_CATCH = "I didn't catch that. Try 'SW 612 quiz Monday at 1', or use quick add (n)."
+DIDNT_CATCH = ("I didn't catch that. I can add a task, quiz, exam or deadline, mark work done, move it, "
+               "record a missed class, or answer 'what should I do now'. Try '{example}', or use quick add (n).")
 
 # --------------------------------------------------------------------------
 # Spoken numbers
@@ -945,7 +946,7 @@ def _add_assessment(ctx: Ctx, said: str, text: str) -> Out:
         number = re.search(r"(?<![\d:/-])(\d{1,2})(?![\d:/])", slots.leftover())     # "lab 5 due sunday"
         a_type, title = "lab_report", "Lab report" + (f" {number[1]}" if number else "")
     else:
-        return Out().say(DIDNT_CATCH)
+        return Out().say(_didnt_catch(ctx))
     if not slots.dates:
         return Out().ask(f"When is the {course['code']} {title.lower()}? Say the day, and the time if you know it.")
     day = slots.first_date()
@@ -1377,6 +1378,12 @@ def _same(a: dict, b: dict) -> bool:
     return strip(a) == strip(b)
 
 
+def _didnt_catch(ctx: Ctx) -> str:
+    """What this parser can do, with an example built from the user's own first course when there is one."""
+    example = f"{ctx.courses[0]['code']} quiz Monday at 1" if ctx.courses else "add task read chapter 3 by Friday"
+    return DIDNT_CATCH.format(example=example)
+
+
 def parse(text: str, conn, now: datetime) -> dict:
     """Understand ``text``. Returns ``{items, reply, question, choices}``:
 
@@ -1397,7 +1404,7 @@ def parse(text: str, conn, now: datetime) -> dict:
     for index, (start, end, prepared) in enumerate(segments):
         kind = _classify(ctx, prepared)
         if kind is None:
-            replies.append(DIDNT_CATCH if len(segments) == 1 else f"I didn't catch \"{raw[start:end].strip()}\".")
+            replies.append(_didnt_catch(ctx) if len(segments) == 1 else f"I didn't catch \"{raw[start:end].strip()}\".")
             continue
         said = raw[start:end].strip()
         result = _handle(ctx, kind, said, prepared)

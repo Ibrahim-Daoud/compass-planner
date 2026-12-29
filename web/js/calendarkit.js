@@ -10,6 +10,13 @@
 import { layoutOverlaps } from './overlap.js';
 import * as D from './dates.js';
 
+// --------------------------------------------------------------------------- days off
+
+/** True for a day the calendar greys: one that is not in the class_days setting (0 = Sunday). */
+export function isDayOff(dateStr, classDays) {
+  return !!classDays?.length && !classDays.includes(D.dayOfWeek(dateStr));
+}
+
 // --------------------------------------------------------------------------- colours
 
 // The token values from css/app.css that the contrast maths needs. tests/web/calendarkit.test.mjs reads app.css and

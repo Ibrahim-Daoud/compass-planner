@@ -301,6 +301,33 @@ class ManagedLaunchTests(unittest.TestCase):
                 self.assertIn("compass.db", told.call_args[0][1])
                 self.assertFalse((self.home / "compass.port").exists())
 
+    def test_a_damaged_data_file_is_said_to_be_damaged_and_points_to_the_backups(self):
+        told = self.windowless()
+        (self.home / "compass.db").write_bytes(b"not a database " * 20)
+        for backup, expected in ((None, "no good backup copies"), ("damaged-compass-20260101-090000.db", "no good backup copies"),
+                                 ("compass-20260101-090000.db", "not start with damaged-")):
+            if backup:
+                (self.home / "backups").mkdir(exist_ok=True)
+                (self.home / "backups" / backup).write_bytes(b"copy")
+            with self.subTest(backup=backup):
+                told.reset_mock()
+                self.assertEqual(self.start(), 1)
+                message = told.call_args[0][1]
+                self.assertIn("damaged", message)
+                self.assertIn(expected, message)
+                self.assertIn("backups", message)
+                self.assertNotIn("written to", message)
+                self.assertEqual((self.home / "compass.db").read_bytes(), b"not a database " * 20)   # left alone
+
+    def test_data_from_a_newer_compass_is_not_blamed_on_the_folder(self):
+        told = self.windowless()
+        with mock.patch.object(api.App, "startup", side_effect=RuntimeError(
+                "Database schema version 99 is newer than this app supports (15).")):
+            self.assertEqual(self.start(), 1)
+        message = told.call_args[0][1]
+        self.assertIn("newer version of Compass", message)
+        self.assertIn("latest version", message)
+        self.assertNotIn("written to", message)
 
     @unittest.skipUnless(sys.platform == "win32", "the message box is Windows'")
     def test_the_box_still_appears_when_the_log_cannot_be_written(self):

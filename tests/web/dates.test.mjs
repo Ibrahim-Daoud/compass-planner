@@ -136,4 +136,5 @@ test('weekStartDay reads the setting: Monday unless it is 0', async () => {
   assert.equal(weekStartDay({}), 1);
   assert.equal(weekStartDay({ week_start: 0 }), 0);
   assert.equal(weekStartDay({ week_start: 1 }), 1);
+  assert.equal(weekStartDay({ week_start: 6 }), 6);
 });

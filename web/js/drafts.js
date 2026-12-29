@@ -2,6 +2,8 @@
 // instructor emails, "study prompt" and "quiz me" prompts for Claude, delegation messages.
 // Pure functions (no DOM, no fetch) so they are unit-tested. Views pass in plain data.
 
+import { ownTitle } from './rolekit.js';
+
 /** "Sat 24 Oct" from YYYY-MM-DD or YYYY-MM-DDTHH:MM, without needing the dates module. */
 export function shortDate(s) {
   if (!s || typeof s !== 'string' || s.length < 10) return '';
@@ -39,7 +41,7 @@ export function draftEmail(course, kind, item, profile = {}) {
   const idPart = sid ? ` (ID ${sid})` : '';
   const crn = c.crn ? ` (CRN ${c.crn})` : '';
   const sign = ['', 'Thank you for your time.', '', 'Best regards,', name, sid ? `ID ${sid}` : null].filter((x) => x !== null);
-  const who = `${c.code || 'your course'} ${c.title || ''}`.trim();
+  const who = `${c.code || 'your course'} ${ownTitle(c)}`.trim();
   if (kind === 'dn') {
     const n = Number(c.dn_warnings) || 0;
     return [
@@ -89,7 +91,7 @@ export const isExamType = (type) => EXAMS.has(type);
 export function studyPrompt({ course, next = null, topics = '', files = [], minutesPerDay = 120 } = {}) {
   const c = course || {};
   const lines = [
-    `I'm a university student. Help me study ${c.code || 'my course'}${c.title ? `, ${c.title}` : ''}${c.instructor ? ` (instructor: ${c.instructor})` : ''}.`,
+    `I'm a university student. Help me study ${c.code || 'my course'}${ownTitle(c) ? `, ${c.title}` : ''}${c.instructor ? ` (instructor: ${c.instructor})` : ''}.`,
   ];
   if (next) {
     const w = next.weight != null && next.weight !== '' ? `, worth ${next.weight}%` : '';
@@ -113,7 +115,7 @@ export function quizPrompt({ course, topic = '', guide = '', count = 10 } = {}) 
   const c = course || {};
   const what = String(topic).trim() || (guide ? `the study guide "${guide}"` : 'the material we have covered so far');
   return [
-    `Quiz me on ${what} for ${c.code || 'my course'}${c.title ? ` (${c.title})` : ''}.`,
+    `Quiz me on ${what} for ${c.code || 'my course'}${ownTitle(c) ? ` (${c.title})` : ''}.`,
     `Ask one question at a time, ${count} in total, mixing short answers and small problems. Wait for my answer before continuing.`,
     'After each answer tell me if it was right, explain briefly why, and note anything I should revisit.',
     'At the end give me a score and a short list of weak spots. If I paste notes or the guide text below, base the questions on that.',

@@ -71,7 +71,7 @@ def check_database(path) -> int:
             names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             version = conn.execute("PRAGMA user_version").fetchone()[0]
         except sqlite3.DatabaseError:
-            raise RestoreError("That is not a SQLite database file.") from None
+            raise RestoreError("That is not a Compass backup file.") from None
         missing = REQUIRED_TABLES - names
         if missing:
             raise RestoreError("That is not a Compass database (missing: " + ", ".join(sorted(missing)[:4]) + ").")
@@ -245,7 +245,7 @@ def restore(db_path, backups_dir, content: bytes, now: datetime) -> dict:
     """Replace the database with ``content`` (the bytes of a Compass database). Returns what to tell the user.
     The upload is copied to a temp file, migrated and vetted there, and only then copied into the live database."""
     if not content.startswith(SQLITE_MAGIC):
-        raise RestoreError("That is not a SQLite database file.")
+        raise RestoreError("That is not a Compass backup file.")
     fd, tmp = tempfile.mkstemp(suffix=".db", prefix="compass-restore-")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -259,7 +259,11 @@ def restore(db_path, backups_dir, content: bytes, now: datetime) -> dict:
         except sqlite3.Error:
             page_size = 0
         cleared = _prepare(tmp, page_size)
-        safety = db.backup_database(db_path, backups_dir, now, keep=14)
+        try:
+            safety = db.backup_database(db_path, backups_dir, now, keep=14)
+        except sqlite3.Error:
+            raise RestoreError("Your data file is too damaged to copy first, so nothing was changed. Quit Compass "
+                               "and open it again: it will say how to put a backup in by hand.") from None
         try:
             dest = sqlite3.connect(str(db_path), timeout=15)
             try:

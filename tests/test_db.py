@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from app import db
+from tests.support import damage_a_page
 
 NOW = datetime(2026, 10, 18, 9, 0)
 
@@ -389,6 +390,28 @@ class BackupTests(unittest.TestCase):
             a = db.backup_database(path, Path(tmp) / "b", NOW)
             b = db.backup_database(path, Path(tmp) / "b", NOW)
             self.assertNotEqual(a, b)
+
+    def test_a_damaged_database_never_pushes_out_a_good_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, backups = Path(tmp) / "c.db", Path(tmp) / "b"
+            conn = db.connect(path)
+            db.migrate(conn)
+            conn.close()
+            good = {db.backup_database(path, backups, NOW + timedelta(seconds=i)).name for i in range(14)}
+            damage_a_page(path)
+            made = [db.backup_database(path, backups, NOW + timedelta(minutes=1, seconds=i)) for i in range(20)]
+            self.assertEqual({p.name for p in backups.glob("compass-*.db")}, good)
+            self.assertTrue(all(p.name.startswith(db.DAMAGED_PREFIX) for p in made))
+            self.assertEqual(sorted(p.name for p in backups.glob("damaged-*.db")),
+                             sorted(p.name for p in made[-3:]))              # the newest few, for rescue
+
+    def test_a_copy_that_fails_half_way_is_not_left_behind(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, backups = Path(tmp) / "c.db", Path(tmp) / "b"
+            path.write_bytes(b"not a database " * 100)
+            with self.assertRaises(sqlite3.DatabaseError):
+                db.backup_database(path, backups, NOW)
+            self.assertEqual(list(backups.iterdir()), [])
 
 
 if __name__ == "__main__":

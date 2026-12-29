@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { blankRows, blankRow, isEmptyRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, officeRowsToPayloads, routineRowsToPayloads, classesStart, termEndProblem, doneScreen, withTitle } from '../../web/js/setupcourses.js';
+import { blankRows, blankRow, isEmptyRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, officeRowsToPayloads, routineRowsToPayloads, classesStart, termEndProblem, doneScreen, withTitle, duplicateCodeProblem, datedClasses } from '../../web/js/setupcourses.js';
 
 test('blank rows are empty and skipped', () => {
   assert.equal(blankRows().length, 3);
@@ -188,4 +188,36 @@ test('course form: only the code is needed, the title falls back to it', () => {
   assert.deepEqual(withTitle({ code: 'CS 101', title: '' }), { code: 'CS 101', title: 'CS 101' });
   assert.equal(withTitle({ code: 'CS 101', title: null }).title, 'CS 101');
   assert.equal(withTitle({ code: 'CS 101', title: ' Computing ' }).title, 'Computing');
+});
+
+test('course form: the same code twice for the same type is refused, a lab beside its lecture is not', () => {
+  const have = [{ id: 1, code: 'CS 101', kind: 'lecture' }, { id: 2, code: 'OLD 1', kind: 'lecture', archived: 1 }];
+  assert.match(duplicateCodeProblem({ code: ' cs 101 ', kind: 'lecture' }, have), /already have CS 101/);
+  assert.equal(duplicateCodeProblem({ code: 'CS 101', kind: 'lab' }, have), null);
+  assert.equal(duplicateCodeProblem({ code: 'OLD 1', kind: 'lecture' }, have), null);   // archived: a retake
+  assert.equal(duplicateCodeProblem({ code: 'CS 101', kind: 'lecture' }, have, have[0]), null);   // saving itself
+  // someone who teaches may run two sections under one code
+  assert.equal(duplicateCodeProblem({ code: 'CS 101', kind: 'teaching' }, [{ id: 4, code: 'CS 101', kind: 'teaching' }]), null);
+  // two that are already there can still be edited, as long as the code and type stay
+  const two = [...have, { id: 3, code: 'cs 101', kind: 'lecture' }];
+  assert.equal(duplicateCodeProblem({ code: 'cs 101', kind: 'lecture' }, two, two[2]), null);
+});
+
+test('bringing a course back from the archive cannot double a current one', () => {
+  const have = [{ id: 1, code: 'CS 101', kind: 'lecture' }, { id: 2, code: 'CS 101', kind: 'lecture', archived: 1 }];
+  assert.match(duplicateCodeProblem({ code: 'CS 101', kind: 'lecture', archived: 0 }, have, have[1]), /already have CS 101/);
+  assert.equal(duplicateCodeProblem({ code: 'CS 101', kind: 'lecture', archived: 1 }, have, have[1]), null);   // stays archived
+});
+
+test('a course whose classes came from a calendar file date by date is not asked for times', () => {
+  const courses = [{ id: 1, code: 'LAW101', kind: 'lecture' }, { id: 2, code: 'LAW102', kind: 'lecture' }];
+  const events = [{ course_id: 1, kind: 'lecture', recurrence: 'none', source_uid: 'a1' },
+    { course_id: 2, kind: 'lecture', recurrence: 'none', source_uid: null }];      // a make-up class typed by hand
+  assert.deepEqual(classesToAsk(courses, events), [{ courseId: 2, code: 'LAW102', kind: 'lecture' }]);
+});
+
+test('dated classes are the ones a calendar file listed one at a time', () => {
+  const events = [{ id: 1, recurrence: 'none', source_uid: 'a' }, { id: 2, recurrence: 'weekly', source_uid: 'b' },
+    { id: 3, recurrence: 'none', source_uid: null }];
+  assert.deepEqual(datedClasses(events).map((e) => e.id), [1]);
 });

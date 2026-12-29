@@ -780,24 +780,48 @@ def connect(path: str | Path) -> sqlite3.Connection:
     """Open a connection configured for Compass (one per request / thread)."""
     conn = sqlite3.connect(str(path), timeout=15)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 15000")
-    if str(path) != ":memory:":
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 15000")
+        if str(path) != ":memory:":
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+    except sqlite3.Error:
+        conn.close()            # a damaged file: do not keep it open, the user is told to move it
+        raise
     return conn
+
+
+#: A copy of a database that fails ``PRAGMA quick_check`` is named like this, so it never counts as a backup.
+DAMAGED_PREFIX = "damaged-"
+DAMAGED_KEEP = 3
+
+
+def _sound(conn: sqlite3.Connection) -> bool:
+    try:
+        return conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    except sqlite3.DatabaseError:
+        return False
+
+
+def has_good_backup(backups_dir: str | Path) -> bool:
+    """Whether the folder holds a copy that was not marked as damaged. (Copies made by older versions are unmarked.)"""
+    return any(not p.name.startswith(DAMAGED_PREFIX) for p in Path(backups_dir).glob("*.db"))
 
 
 def backup_database(src_path: str | Path, backups_dir: str | Path, now: datetime,
                     keep: int = 14, prefix: str = "compass") -> Path:
     """Copy the database (consistently, even in WAL mode) to ``prefix-<time>.db`` and prune old copies of that
-    prefix only, so the copies made before an upgrade or a new term are not pushed out by the daily ones."""
+    prefix only, so the copies made before an upgrade or a new term are not pushed out by the daily ones.
+
+    A copy that fails the check is kept as ``damaged-prefix-<time>.db`` (the newest 3, for rescue) and prunes no good
+    backup: otherwise every start of a damaged database would push one more of them out."""
     backups_dir = Path(backups_dir)
     backups_dir.mkdir(parents=True, exist_ok=True)
     stamp = now.strftime("%Y%m%d-%H%M%S")
     dest = backups_dir / f"{prefix}-{stamp}.db"
     n = 1
-    while dest.exists():
+    while dest.exists() or dest.with_name(DAMAGED_PREFIX + dest.name).exists():
         dest = backups_dir / f"{prefix}-{stamp}-{n}.db"
         n += 1
     src = sqlite3.connect(str(src_path))
@@ -805,10 +829,17 @@ def backup_database(src_path: str | Path, backups_dir: str | Path, now: datetime
         dst = sqlite3.connect(str(dest))
         try:
             src.backup(dst)
+            sound = _sound(dst)
         finally:
             dst.close()
+    except sqlite3.Error:
+        dest.unlink(missing_ok=True)          # half a copy must not pass for the newest backup
+        raise
     finally:
         src.close()
+    if not sound:
+        dest = dest.replace(dest.with_name(DAMAGED_PREFIX + dest.name))
+        prefix, keep = DAMAGED_PREFIX + prefix, DAMAGED_KEEP
     files = sorted(backups_dir.glob(f"{prefix}-*.db"), key=lambda p: (p.stat().st_mtime, p.name))
     for old in files[:-keep] if keep > 0 else files:
         try:
@@ -1734,8 +1765,8 @@ def _migration_11(conn: sqlite3.Connection) -> None:
 
 
 def _week_start_setting(value):
-    if isinstance(value, bool) or isinstance(value, float) or value not in (0, 1):
-        raise ValidationError("must be 0 (Sunday) or 1 (Monday)")
+    if isinstance(value, bool) or isinstance(value, float) or value not in (0, 1, 6):
+        raise ValidationError("must be 0 (Sunday), 1 (Monday) or 6 (Saturday)")
     return int(value)
 
 

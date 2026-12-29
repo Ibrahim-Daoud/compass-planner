@@ -231,3 +231,9 @@ export function taskLabels(tasks) {
   for (const name of names) seen.set(name, (seen.get(name) || 0) + 1);
   return names.map((name, i) => (seen.get(name) > 1 && tasks[i].due ? `${name} · due ${formatDate(tasks[i].due)}` : name));
 }
+
+/** The task picker's order: prep for what is over and only needs marking comes after everything still ahead. */
+export function awaitingLast(tasks, awaitingIds) {
+  const over = (t) => (awaitingIds.has(t.assessment_id) ? 1 : 0);
+  return [...tasks].sort((a, b) => over(a) - over(b));
+}

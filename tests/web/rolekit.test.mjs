@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   roleOf, words, groupName, kindsFor, isStudyKind, isWorkKind, presetFor, rolePatch, stepsFor, taskKinds, defaultTaskKind,
   eventKinds, roleReason, onboardingFor, ROLE_CHOICES, phrases, reviewQuestions, commitmentWords, todayThree, filterChips,
-  leadShown, settingsSections, welcomeText,
+  leadShown, settingsSections, welcomeText, courseName, ownTitle
 } from '../../web/js/rolekit.js';
 import { routeVisible, pageHidden } from '../../web/js/modulekit.js';
 
@@ -31,7 +31,7 @@ test('a student reads the settings, focus and career text the app always had', (
   assert.equal(p.workCheck, 'My coursework is under control.');
   assert.equal(p.nameHint, 'Signs the emails you draft to instructors.');
   assert.deepEqual([p.orgLabel, p.programmeLabel, p.idLabel], ['University', 'Programme', 'Student ID']);
-  assert.deepEqual([p.classDaysLabel, p.classDaysHint], ['Class days', 'Days with lectures or labs.']);
+  assert.deepEqual([p.classDaysLabel, p.classDaysHint], ['Class days', 'Days you have classes.']);
   assert.deepEqual([p.demanding, p.mailAccount, p.moodleSite], ['university is demanding', 'university account', 'your university\'s Moodle']);
   assert.equal(p.notificationNote, null);
 });
@@ -248,4 +248,19 @@ test('setup step 1 is neutral until a role is picked; then it reads as before', 
   assert.deepEqual(student.programme, { label: 'Programme', placeholder: 'For example, Year 2 Computer Science', hint: 'Year and subject, if you like.' });
   assert.equal(welcomeText('instructor').programme.label, 'Department or title');
   assert.equal(welcomeText('other').programme, null);
+});
+
+test('the calendar import hint names no course site or Moodle for the other role', () => {
+  assert.match(phrases({ role: 'other' }).importHint, /calendar app/);
+  assert.doesNotMatch(phrases({ role: 'other' }).importHint, /course|Moodle|code/i);
+  for (const role of ['student', 'instructor']) assert.match(phrases({ role }).importHint, /Moodle/);
+});
+
+test('a course with no title of its own is named once', () => {
+  assert.equal(courseName({ code: 'CS 101', title: 'CS 101' }), 'CS 101');
+  assert.equal(courseName({ code: 'CS 101', title: ' cs 101 ' }), 'CS 101');
+  assert.equal(courseName({ code: 'CS 101', title: '' }), 'CS 101');
+  assert.equal(courseName({ code: 'CS 101', title: 'Programming' }), 'CS 101 · Programming');
+  assert.equal(courseName({ code: 'CS 101', title: 'Programming' }, ' '), 'CS 101 Programming');
+  assert.equal(ownTitle({ code: 'CS 101', title: 'CS 101' }), '');
 });

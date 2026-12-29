@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone } from '../../web/js/todaykit.js';
+import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone, markedToast } from '../../web/js/todaykit.js';
 
 test('today: reschedule-all summary counts moves, rethinks and failures', () => {
   let s = rescheduleSummary({ moved: 3, spread: 2 });
@@ -65,4 +65,13 @@ test('today: a stored checklist of the wrong shape counts nothing as done', () =
   }
   const holes = onboardingDone({ items: [null, 7, { key: 'courses', done: 1 }] });
   assert.equal(holes.get('courses'), true);
+});
+
+test('markedToast: Submitted and Missed can both be taken back', () => {
+  const undo = () => {};
+  const [sent, sentOpts] = markedToast('submitted', 'Courses', undo);
+  const [missed, missedOpts] = markedToast('missed', 'Courses', undo);
+  assert.equal(sent, 'Marked as submitted.');
+  assert.equal(missed, 'Marked as missed. Courses shows what can be recovered.');
+  for (const opts of [sentOpts, missedOpts]) assert.deepEqual(opts.action, { label: 'Undo', onClick: undo });
 });

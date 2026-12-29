@@ -59,7 +59,7 @@ DEFAULT_SETTINGS = {
     "prayer_method": "mwl",
     "prayer_asr": "standard",
     # --- end prayer location
-    "week_start": 1,                        # 0 = Sunday, 1 = Monday: the first day of the week
+    "week_start": 1,                        # 0 = Sunday, 1 = Monday, 6 = Saturday: the first day of the week
     "class_days": [1, 2, 3, 4, 5],          # 0 = Sunday ... 6 = Saturday: Monday to Friday
     "term_end": "",                         # empty = not set; recurring events then run until their own end date
     "weekly_targets": {
@@ -122,8 +122,9 @@ def setting(settings: dict, key: str):
 
 
 def week_start_of(settings: dict) -> int:
-    """The ``week_start`` setting as 0 (Sunday) or 1 (Monday)."""
-    return 1 if setting(settings, "week_start") == 1 else 0
+    """The ``week_start`` setting as 0 (Sunday), 1 (Monday) or 6 (Saturday)."""
+    value = setting(settings, "week_start")
+    return value if value in (1, 6) else 0
 
 
 # --------------------------------------------------------------------------
@@ -211,12 +212,13 @@ def absence_count(course: dict, events: list, attendance: list, term_end=None) -
     return int(course.get("absences_baseline") or 0) + logged
 
 
-def _when_phrase(hours: float) -> str:
+def _when_phrase(hours: float, days: int) -> str:
+    """``days`` counts calendar days, as the countdown chips do, so both read the same at any time of day."""
     if hours < 1:
         return "within the hour"
     if hours < 48:
         return f"in {round(hours)} h"
-    return f"in {round(hours / 24)} days"
+    return f"in {days} days"
 
 
 def exam_end(assessment: dict) -> datetime | None:
@@ -278,8 +280,11 @@ def course_risk(course: dict, absences: int, assessments: list, now: datetime) -
     medium: list[str] = []
 
     limit = course.get("absence_limit")
-    if limit:
-        if absences >= limit:
+    if limit is not None:
+        if limit == 0:
+            if absences:
+                critical.append(f"Absences over the limit ({absences}/0)")
+        elif absences >= limit:
             critical.append(f"Absences at the limit ({absences}/{limit})")
         else:
             used = f"{absences} of {limit} absences used ({limit - absences} left)"
@@ -322,9 +327,9 @@ def course_risk(course: dict, absences: int, assessments: list, now: datetime) -
         elif status == "upcoming" and due is not None and due >= now:
             weight = a.get("weight")
             if due <= high_window and weight is not None and weight >= 10:
-                high.append(f"{title} due {_when_phrase(_hours_between(due, now))} ({weight:g}% of grade)")
+                high.append(f"{title} due {_when_phrase(_hours_between(due, now), (due.date() - now.date()).days)} ({weight:g}% of grade)")
             elif due <= week_window:
-                medium.append(f"{title} due {_when_phrase(_hours_between(due, now))}")
+                medium.append(f"{title} due {_when_phrase(_hours_between(due, now), (due.date() - now.date()).days)}")
         elif status == "upcoming" and due is not None:
             high.append(f"{title} is past due: mark it submitted or missed")
 
@@ -368,7 +373,8 @@ def build_context(data: dict, now: datetime) -> dict:
                                  setting(data.get("settings", {}), "term_end"))
         risk[cid] = course_risk(course, absences, assessments_by_course.get(cid, []), now)
         risk[cid]["absences"] = absences
-    return {"courses": courses, "risk": risk, "nudges": weekly_nudges(data, now)}
+    return {"courses": courses, "risk": risk, "nudges": weekly_nudges(data, now),
+            "today": logical_date(now, data.get("settings", {}))}
 
 
 def weekly_nudges(data: dict, now: datetime) -> dict[str, str]:
@@ -455,12 +461,12 @@ def urgency(hours: float | None) -> float:
     return 0.2
 
 
-def _due_reason(hours: float | None) -> str:
+def _due_reason(hours: float | None, days: int | None) -> str:
     if hours is None:
         return "No due date"
     if hours <= 0:
         return "Overdue"
-    return "Due " + _when_phrase(hours)
+    return "Due " + _when_phrase(hours, days)
 
 
 _CONSEQUENCE_REASON = {
@@ -484,7 +490,8 @@ def score_task(task: dict, now: datetime, ctx: dict | None = None) -> tuple[floa
     consequence = _clamp(int(task.get("consequence") or 2), 1, 5)
     due = _due_of(task)
     hours = _hours_between(due, now) if due is not None else None
-    reasons = [_due_reason(hours)]
+    today = ctx.get("today") or now.date()
+    reasons = [_due_reason(hours, (due.date() - today).days if due is not None else None)]
 
     cons_reason = _CONSEQUENCE_REASON.get(consequence)
     if consequence == 4 or (task.get("assessment_id") and consequence < 4):
@@ -877,7 +884,7 @@ def suggest_day(day: date, now: datetime, data: dict, ctx: dict | None = None) -
                 and due is not None and ref <= due <= ref + timedelta(hours=48)):
             soon.append(a)
     for a in sorted(soon, key=_due_of):
-        heavy_reasons.append(f"{a['title']} due {_when_phrase(_hours_between(_due_of(a), ref))}")
+        heavy_reasons.append(f"{a['title']} due {_when_phrase(_hours_between(_due_of(a), ref), (_due_of(a).date() - day).days)}")
     for cid, risk in sorted(ctx["risk"].items()):
         course = ctx["courses"][cid]
         if risk["level"] == "critical" and not course.get("archived"):
@@ -1803,8 +1810,8 @@ def calendar_items(range_start: date, range_end: date, data: dict, now: datetime
 # --------------------------------------------------------------------------
 
 ONBOARDING_ITEMS = [
-    ("lecture_times", "Add your courses and their lecture and lab times", "#/courses"),
-    ("deadlines", "Add upcoming deadlines (or import a calendar .ics)", "#/triage"),
+    ("lecture_times", "Add your courses and their class times", "#/courses"),
+    ("deadlines", "Add upcoming deadlines (or import a calendar .ics)", "#/settings?section=data"),
     ("dn_absences", "Set absence limits and record absences so far", "#/triage"),
     ("grades", "Record current grades or standing", "#/triage"),
     ("sleep_focus", "Check your sleep, wake and focus hours", "#/settings"),
@@ -1826,7 +1833,8 @@ def onboarding_status(stored: dict | None, data: dict) -> dict:
             if isinstance(i, dict) and isinstance(i.get("key"), str)}
     courses = data.get("courses", [])
     auto = {
-        "lecture_times": any(e.get("recurrence") == "weekly" and e.get("kind") in ("lecture", "lab")
+        # source_uid: a calendar file may list each class on its own date instead of as a weekly series.
+        "lecture_times": any((e.get("recurrence") == "weekly" or e.get("source_uid")) and e.get("kind") in ("lecture", "lab")
                              for e in data.get("events", [])),
         # The "other" role adds deadlines as dated tasks (its item reads "Add a task with a due date").
         "deadlines": bool(data.get("assessments")) or (
@@ -1838,7 +1846,10 @@ def onboarding_status(stored: dict | None, data: dict) -> dict:
         "club_people": len(data.get("people", [])) >= 2,
     }
     items = []
+    has_course = any(is_study(c) and not c.get("archived") for c in courses)
     for key, label, link in ONBOARDING_ITEMS:
+        if key == "deadlines" and has_course:     # Triage has the form to type one; it is empty without courses
+            link = "#/triage"
         saved = base.get(key, {})
         marked = bool(saved.get("done"))
         items.append({"key": key, "label": label, "link": link,

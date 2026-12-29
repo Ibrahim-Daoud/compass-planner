@@ -10,9 +10,9 @@
  */
 export function absenceTone(abs, limit, risk = null) {
   const a = Number(abs) || 0;
-  const L = Number(limit);
+  const L = limit === null || limit === undefined || limit === '' ? NaN : Number(limit);   // 0 is a limit, empty is none
   let tone = 'ok';
-  if (Number.isFinite(L) && L > 0 && a > 0) {
+  if (Number.isFinite(L) && L >= 0 && a > 0) {
     if (a >= L || a >= 0.75 * L || L - a <= 1) tone = 'danger';
     else if (a >= 0.5 * L) tone = 'warn';
   }
@@ -23,6 +23,9 @@ export function absenceTone(abs, limit, risk = null) {
   }
   return tone;
 }
+
+/** An attendance record in the shape the Present / Absent buttons take, so an old mark can be changed or cleared. */
+export const markFromRecord = (r) => ({ ref_id: r.event_id, date: r.date, attendance: r.status });
 
 /** CSS class for a tone ('' for ok). */
 export const toneClass = (tone) => (tone === 'danger' ? 'is-danger' : tone === 'warn' ? 'is-warn' : '');

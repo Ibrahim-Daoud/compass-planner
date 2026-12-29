@@ -8,7 +8,7 @@ import { api, asList, saveSettings } from '../api.js';
 import { store, currentDay, withoutArchived } from '../store.js';
 import {
   h, mount, button, iconButton, linkButton, chip, card, pageHeader, emptyState, errorState, loading,
-  toast, modal, switchEl, segmented, icon, progressBar, categoryColor, riskChip, courseChip, dueChip, assessmentDueChip,
+  toast, modal, formDialog, switchEl, segmented, icon, progressBar, categoryColor, riskChip, courseChip, dueChip, assessmentDueChip,
   debounce, local, plural, labelFor, input, ASSESSMENT_TYPES, TASK_KINDS,
 } from '../ui.js';
 import { words, roleOf, capital, onboardingFor, roleReason, isStudyKind, todayThree, commitmentWords } from '../rolekit.js';
@@ -16,7 +16,7 @@ import { todayTeaching } from '../teachkit.js';
 import { termBanner } from '../termbanner.js';
 import * as D from '../dates.js';
 import { currentSession, onFocusChange } from './focus.js';
-import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone } from '../todaykit.js';
+import { rescheduleSummary, isReviewDay, courseAbsences, attendanceClick, nextPrayer, onboardingDone, markedToast } from '../todaykit.js';
 import { restoreOccurrence, movedChip } from '../occurrences.js';
 import { occurrenceOf, skippedLabel } from '../occurrencekit.js';
 import * as MC from '../moodlecardkit.js';
@@ -117,10 +117,10 @@ export async function render(root, ctx) {
     }
   }
 
-  // "Other" ticks "Add a task with a due date" from its tasks, which the card read at boot does not know about.
+  // The card read at boot does not know what has been added since (a course, class times, a dated task).
   async function loadOnboarding() {
     const ob = store.get('onboarding');
-    if (roleOf(store.get('settings')) !== 'other' || !ob || ob.complete || (ob.items || []).some((i) => i.key === 'deadlines' && i.done)) return;
+    if (!ob || ob.complete) return;
     try {
       const fresh = (await api.get('bootstrap', undefined, { quiet: true })).onboarding;
       if (!ctx.signal.aborted && fresh) store.set('onboarding', fresh);
@@ -961,13 +961,33 @@ export async function render(root, ctx) {
   function pastDueCard() {
     const items = p.past_due_assessments;
     if (!Array.isArray(items) || !items.length) return null;
-    const mark = (a, status) => async () => {
+    const set = async (a, status) => {
       await api.update('assessments', a.assessment_id, { status });
       store.emit('assessments');
-      toast(status === 'submitted' ? 'Marked as submitted.' : `Marked as missed. ${words(store.get('settings')).page} shows what can be recovered.`, { tone: status === 'submitted' ? 'success' : 'info' });
+    };
+    const mark = (a, status) => async () => {
+      await set(a, status);
+      const undo = async () => {
+        try { await set(a, 'upcoming'); } catch (err) { toast(err.message, { tone: 'error' }); }
+      };
+      toast(...markedToast(status, words(store.get('settings')).page, undo));
+    };
+    const changeDate = (a) => async () => {
+      const saved = await formDialog({
+        title: 'Change date',
+        description: a.title,
+        fields: [{ name: 'due', label: 'Due', type: 'datetime', required: true }],
+        values: { due: a.due },
+        onSubmit: (v) => api.update('assessments', a.assessment_id, { due: v.due }),
+      });
+      if (!saved) return;
+      store.emit('assessments');
+      store.emit('tasks');
+      toast('Date changed.', { tone: 'success' });
     };
     return card({
       title: 'Not marked yet',
+      className: 'today-unmarked',
       subtitle: `These were due and still show as upcoming. A quick answer keeps your ${words(store.get('settings')).container} view honest.`,
       body: h('ul.list', items.map((a) => {
         const course = a.course_id != null ? store.courseById(a.course_id) : null;
@@ -981,7 +1001,8 @@ export async function render(root, ctx) {
               a.weight ? h('span.num', `${a.weight}%`) : null)),
           h('div.list-item-actions',
             button('Submitted', mark(a, 'submitted'), { size: 'sm', icon: 'check' }),
-            button('Missed', mark(a, 'missed'), { size: 'sm', variant: 'ghost' })));
+            button('Missed', mark(a, 'missed'), { size: 'sm', variant: 'ghost' }),
+            button('Change date', changeDate(a), { size: 'sm', variant: 'ghost' })));
       })),
     });
   }
@@ -1138,7 +1159,7 @@ export async function render(root, ctx) {
       actions: [linkButton('Calendar', '#/calendar', { size: 'sm', variant: 'ghost', iconRight: 'arrow-right' })],
       body: h('div.stack-sm',
         fixed.length ? h('ul', fixed.map((f) => scheduleRow(f)))
-          : h('p.small.muted', isStudent() ? 'Add lecture and lab times once, and they repeat every week until the term ends.' : 'Add weekly sessions once, and they repeat.'),
+          : h('p.small.muted', isStudent() ? 'Add class times once, and they repeat every week until the term ends.' : 'Add weekly sessions once, and they repeat.'),
         prayerLine()),
     });
   }

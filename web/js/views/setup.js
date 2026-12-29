@@ -9,7 +9,7 @@
 // The steps only other roles see are in ../setupsteps.js.
 
 import { api, asList, saveSettings, refreshCourses } from '../api.js';
-import { store, currentDay } from '../store.js';
+import { store, currentDay, weekStartDay } from '../store.js';
 import {
   h, mount, button, linkButton, field, input, switchEl, daysPicker, icon, chip, toast, selectEl,
 } from '../ui.js';
@@ -18,7 +18,7 @@ import { modulesOf, MODULE_LABELS, prayerPatch } from '../modulekit.js';
 import { navigate } from '../app.js';
 import { blankRows, blankRow, courseRowsToPayloads, examsToAsk, examRowsToPayloads, classesToAsk, classRowsToPayloads, termEndProblem, doneScreen } from '../setupcourses.js';
 import { roleOf, rolePatch, stepsFor, presetFor, words, isStudyKind, welcomeText } from '../rolekit.js';
-import { wizardImportMessage } from '../icskit.js';
+import { suggestCourses, wizardImportMessage } from '../icskit.js';
 import { roleQuestion, classesFrom, termStep, containersStep, routinesStep, officeHours, clearRow } from '../setupsteps.js';
 
 const TITLES = {
@@ -69,7 +69,7 @@ export async function render(root, ctx) {
     university: s.university || '',
     programme: s.programme || '',
     class_days: Array.isArray(s.class_days) ? [...s.class_days] : [1, 2, 3, 4, 5],
-    week_start: s.week_start === 0 ? 0 : 1,
+    week_start: weekStartDay(s),
     wake_time: s.wake_time || '07:30',
     sleep_time: s.sleep_time || '23:30',
     modules: modulesOf(s),
@@ -150,7 +150,7 @@ export async function render(root, ctx) {
       h('div.setup-nav',
         index > 0 && !last ? button('Back', () => go(index - 1), { variant: 'ghost' }) : h('span'),
         h('span.spacer'),
-        last ? null : button(wasDone ? 'Close' : 'Skip for now', skipAll, { variant: 'quiet' }),
+        last ? null : button(wasDone ? 'Close' : 'Skip setup', skipAll, { variant: 'quiet' }),
         last ? null : next));
   }
 
@@ -205,7 +205,9 @@ export async function render(root, ctx) {
 
     return shell(stepOf('welcome'),
       text().lead,
-      [question, rest],
+      [question, rest, wasDone ? null : h('p.small.muted.row',
+        'Already used Compass on another computer?',
+        button('Restore a backup', () => navigate('#/settings?section=data'), { size: 'sm', variant: 'quiet', icon: 'upload' }))],
       nav({
         onNext: async () => {
           keep();
@@ -226,12 +228,12 @@ export async function render(root, ctx) {
     const sleep = input({ type: 'time', value: draft.sleep_time, style: 'max-width:150px' });
     const termStart = input({ type: 'date', value: draft.term_start, style: 'max-width:190px' });
     const termEnd = input({ type: 'date', value: draft.term_end, style: 'max-width:190px' });
-    const weekStartSel = selectEl([{ value: 1, label: 'Monday' }, { value: 0, label: 'Sunday' }], draft.week_start, { 'aria-label': 'Week starts on', style: 'max-width:170px' });
+    const weekStartSel = selectEl([{ value: 1, label: 'Monday' }, { value: 6, label: 'Saturday' }, { value: 0, label: 'Sunday' }], draft.week_start, { 'aria-label': 'Week starts on', style: 'max-width:170px' });
     return shell(stepOf('week'),
       `Compass plans around your ${other ? 'work' : 'classes'} and your sleep. You can change all of this in Settings later.`,
       [
         field('Week starts on', weekStartSel, { hint: 'The first day of the week in the calendar, weekly review and weekly totals.' }),
-        h('div.field', h('span.field-label', daysName), days, h('p.field-hint', other ? 'The days you usually work.' : student ? 'Days with lectures or labs.' : 'Days you teach.')),
+        h('div.field', h('span.field-label', daysName), days, h('p.field-hint', other ? 'The days you usually work.' : student ? 'Days you have classes.' : 'Days you teach.')),
         h('div.setup-pair',
           field('I usually wake at', wake),
           field('I usually sleep at', sleep)),
@@ -244,7 +246,7 @@ export async function render(root, ctx) {
           draft.wake_time = wake.value || draft.wake_time;
           draft.sleep_time = sleep.value || draft.sleep_time;
           draft.class_days = days.getValue();
-          draft.week_start = Number(weekStartSel.value) === 0 ? 0 : 1;
+          draft.week_start = Number(weekStartSel.value);
           if (student) {
             if (termStart.validity.badInput || termEnd.validity.badInput) throw new Error('Finish the term date or clear it.');
             if (termStart.value && termEnd.value && termEnd.value < termStart.value) throw new Error('The last day is before the first day.');
@@ -261,6 +263,8 @@ export async function render(root, ctx) {
     const rows = draft.courses;
     const list = h('div.stack-sm');
     const fileIn = input({ type: 'file', accept: '.ics,text/calendar', 'aria-label': 'Choose an .ics calendar file', style: 'height:auto;padding:6px' });
+
+    let suggested = false;       // offer the file's courses once, so what is left over never holds the step
 
     function drawRows() {
       mount(list, rows.map((row, i) => {
@@ -289,7 +293,7 @@ export async function render(root, ctx) {
         h('div.stack-xs',
           h('span.field-label', 'Or import a calendar (.ics)'),
           fileIn,
-          h('p.field-hint', 'A file from your course site or calendar app (in Moodle: Calendar, then Export calendar). Deadlines are matched to your courses by code, so add the courses above first.')),
+          h('p.field-hint', 'Your timetable or deadlines, from your university or calendar app (in Moodle: Calendar, then Export calendar). Courses it names that you have not added are filled in above for you to check.')),
       ],
       nav({
         onNext: async () => {
@@ -307,6 +311,15 @@ export async function render(root, ctx) {
             const res = await api.post('import/ics', { text: await file.text() });
             store.emit('assessments');
             if (res.classes) store.emit('events');
+            const found = suggested ? [] : suggestCourses(res.unmatched);
+            if (found.length) {
+              suggested = true;
+              draft.courses = rows;
+              rows.splice(0, rows.length, ...found.map((course) => ({ ...blankRow(), ...course })));
+              drawRows();
+              throw new Error(`The file names ${found.length === 1 ? 'a course' : `${found.length} courses`} you have not added. `
+                + 'Check the rows above, then press Continue to add them and import the file again.');
+            }
             const { text, tone } = wizardImportMessage(res);
             toast(text, { tone, timeout: tone === 'success' ? undefined : 0 });      // a warning stays until closed
           }
@@ -316,7 +329,7 @@ export async function render(root, ctx) {
 
   async function stepTimetable() {
     let known = [];
-    try { known = asList(await api.list('events', { recurrence: 'weekly' })); } catch { /* ask for all of them */ }
+    try { known = asList(await api.list('events')).filter((e) => e.recurrence === 'weekly' || e.source_uid); } catch { /* ask for all of them */ }
     if (!stillOn('timetable')) return;
     const instructor = draft.role === 'instructor';
     const office = instructor ? officeHours(known) : null;
@@ -334,7 +347,7 @@ export async function render(root, ctx) {
       `When each class ${instructor ? 'you teach ' : ''}meets. Today plans around these. Pick no days to skip one; a second time slot can be added on the course page.`,
       [
         rows.length
-          ? rows.map((r) => h('div.setup-class-row', h('span.strong', r.course.code), r.days, h('div.setup-class-times', r.start, r.end, r.location)))
+          ? rows.map((r) => h('div.setup-class-row', h('span.strong', r.course.code), r.days, h('div.setup-class-times', field('Starts', r.start), field('Ends', r.end), field('Room', r.location))))
           : h('p.small.muted', store.courses().length
             ? 'Every course already has its class times.'
             : 'No courses yet. Add class times later on each course page, or go Back and add a course first.'),
@@ -486,7 +499,7 @@ export async function render(root, ctx) {
           linkButton(added ? `Open ${page}` : `Add a ${container}`, '#/courses', { variant: 'primary' })),
         h('div.setup-next-item',
           icon('today', { size: 20 }),
-          h('div.stack-xs', h('span.strong', 'Or start from Today'), h('span.small.muted', 'See your day, and add a task with the New task button or the n key.')),
+          h('div.stack-xs', h('span.strong', 'Or start from Today'), h('span.small.muted', 'See your day, and add a task with the New task button', h('span.setup-key', ' or the n key'), '.')),
           linkButton('Open Today', '#/today', { variant: 'secondary' }))),
       h('p.small.muted', 'Run this setup again any time from Settings, under General.'));
   }

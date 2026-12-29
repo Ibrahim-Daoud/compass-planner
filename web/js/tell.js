@@ -75,7 +75,9 @@ function createBox(initialText, preload = null) {
     h('div', { class: ['tell-compose', preload && 'is-hidden'] },
       input,
       h('div.row.row-between',
-        h('p.small.muted.tell-hint', 'Press ', kbd('Win'), ' + ', kbd('H'), ' to talk. ', kbd('Enter'), ' sends. You can paste a whole email or announcement too.'),
+        h('p.small.muted.tell-hint', `${T.TELL_EXAMPLES} `,
+          T.hasWinVoiceTyping(globalThis.navigator?.platform) ? ['Press ', kbd('Win'), ' + ', kbd('H'), ' to talk. '] : null,
+          kbd('Enter'), ' sends. You can paste a whole email or announcement too.'),
         h('div.row.row-tight', counter, engineChip, sendBtn))),
     result);
 

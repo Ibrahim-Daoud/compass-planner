@@ -53,12 +53,13 @@ const STUDENT_PHRASES = {
   programmeExample: 'e.g. Year 2 Computer Science',
   idLabel: 'Student ID',
   classDaysLabel: 'Class days',
-  classDaysHint: 'Days with lectures or labs.',
+  classDaysHint: 'Days you have classes.',
   alertsEmpty: 'None yet. Exam alerts and new deadlines from Moodle will be listed here.',
   notificationNote: null, // alertskit's own text
   emailHint: 'Exams and quizzes found in mail from your teachers are added as "not confirmed", with the sentence they came from. Anything less certain waits for you on Today.',
   mailAccount: 'university account',
   moodleSite: 'your university\'s Moodle',
+  importHint: 'From a course site or calendar app (in Moodle: Calendar, then Export calendar). Items are matched to courses by code; re-importing updates them.',
   moodleExample: 'https://moodle.your-university.edu',
   folderExample: 'C:\\Users\\you\\Documents\\University',
   termSection: 'Term',
@@ -117,6 +118,7 @@ const PHRASES = {
     emailHint: 'What the reader finds is added as "not confirmed", with the sentence it came from. Anything less certain waits for you on Today.',
     mailAccount: 'mail account',
     moodleSite: 'your Moodle',
+    importHint: 'From your calendar app. Items that name a project\'s short name are matched to it; re-importing updates them.',
     moodleExample: 'https://moodle.example.org',
     folderExample: 'C:\\Users\\you\\Documents\\Work',
   },
@@ -344,4 +346,15 @@ export function onboardingFor(items, settings, { hasContainers = false, club = t
     const found = i.key === 'lecture_times' && hasContainers;
     return { ...i, label: text[0], link: text[1], auto: i.auto || found, done: i.done || found, source: i };
   });
+}
+
+/** A course's title when it says more than its code does: a course saved without one carries the code as its title. */
+export function ownTitle(c) {
+  const title = String((c && c.title) || '').trim();
+  return title.toLowerCase() === String((c && c.code) || '').trim().toLowerCase() ? '' : title;
+}
+
+/** "CS 101 · Programming", or the code alone. */
+export function courseName(c, sep = ' · ') {
+  return [c.code, ownTitle(c)].filter(Boolean).join(sep);
 }

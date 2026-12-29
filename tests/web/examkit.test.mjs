@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { examsAhead, studyPlan, isStaleExam, examCountdowns, examEnd, isInProgress, runningExamIds, studyOnly, showsDueChip, takenCourses } from '../../web/js/examkit.js';
+import { examsAhead, studyPlan, isStaleExam, examCountdowns, examEnd, isInProgress, runningExamIds, awaitingMarkIds, studyOnly, showsDueChip, takenCourses, weightNote, CURRENT_GRADE_FIELD, SCORE_FIELDS, beforeTermWarning } from '../../web/js/examkit.js';
 
 const exam = (over = {}) => ({
   id: 1, course_id: 3, type: 'final', title: 'SW 612 Final', due: '2026-12-20T09:00', status: 'upcoming',
@@ -240,4 +240,55 @@ test('showsDueChip: a past date of a taught course is not "overdue"', () => {
   assert.equal(showsDueChip({}, past, NOW), true);
   assert.equal(showsDueChip({ kind: 'teaching' }, exam({ due: '2026-12-20T09:00' }), NOW), true);
   assert.equal(showsDueChip({ kind: 'teaching' }, exam({ due: '2026-12-17T09:30' }), NOW), true);   // still being sat
+});
+
+test('weightNote adds up the weights and says when they pass the whole course', () => {
+  assert.equal(weightNote([]), null);
+  assert.equal(weightNote([{ weight: null }]), null);
+  assert.equal(weightNote([{ weight: 33.3 }, { weight: 33.3 }, { weight: 33.4 }]), 'Weights entered add up to 100%.');
+  assert.match(weightNote([{ weight: 80 }, { weight: 80 }]), /160%, more than the whole course/);
+});
+
+test('current grade: not assumed to be a percentage, and as wide as the server allows', () => {
+  assert.equal(CURRENT_GRADE_FIELD.label, 'Current grade');
+  assert.equal(CURRENT_GRADE_FIELD.min, 0);
+  assert.equal(CURRENT_GRADE_FIELD.max, 1000);
+  assert.equal(CURRENT_GRADE_FIELD.step, 'any');   // 3.67 on a 4-point scale
+  assert.match(CURRENT_GRADE_FIELD.hint, /letter grade/i);
+});
+
+test('score fields: shown once graded, and Out of must be more than 0', () => {
+  const [score, outOf] = SCORE_FIELDS;
+  assert.deepEqual([score.name, outOf.name], ['score', 'max_score']);
+  for (const f of SCORE_FIELDS) assert.deepEqual([f.show({ status: 'graded' }), f.show({ status: 'upcoming' })], [true, false]);
+  assert.equal(outOf.validate(0), 'Out of must be more than 0.');
+  assert.equal(outOf.validate(null), null);
+  assert.equal(outOf.validate(20), null);
+});
+
+test('beforeTermWarning: an upcoming date before the term is probably the wrong year', () => {
+  const at = (due, status = 'upcoming') => ({ due, status });
+  assert.match(beforeTermWarning(at('2026-01-07T10:00'), '2026-09-01'), /before the term started .*Check the year/);
+  assert.equal(beforeTermWarning(at('2026-09-01T08:00'), '2026-09-01'), null);
+  assert.equal(beforeTermWarning(at('2027-01-07T10:00'), '2026-09-01'), null);
+  assert.equal(beforeTermWarning(at('2026-01-07T10:00', 'graded'), '2026-09-01'), null);
+  assert.equal(beforeTermWarning(at('2026-01-07T10:00'), ''), null);
+});
+
+test('awaitingMarkIds: what is over and not marked yet, as on Today', () => {
+  const rows = [
+    exam({ id: 1, due: '2026-12-10T09:00' }), // over
+    exam({ id: 2, due: '2026-12-17T09:00' }), // still on
+    exam({ id: 3, type: 'assignment', due: '2026-12-16T23:59' }), // deadline gone
+    exam({ id: 4, due: '2026-12-10T09:00', postponed: 1 }), // its date is to come
+    exam({ id: 5, due: '2026-12-10T09:00', status: 'submitted' }),
+    exam({ id: 6, due: '2026-12-20T09:00' }),
+  ];
+  assert.deepEqual([...awaitingMarkIds(rows, NOW)].sort(), [1, 3]);
+  assert.equal(awaitingMarkIds(null, NOW).size, 0);
+});
+
+test('awaitingMarkIds: a course you do not take has nothing to mark', () => {
+  const rows = [1, 3].map((course_id) => exam({ id: course_id, course_id, due: '2026-12-10T09:00' }));
+  assert.deepEqual([...awaitingMarkIds(rows, NOW, COURSES)], [1]);
 });

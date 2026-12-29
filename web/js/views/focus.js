@@ -12,10 +12,11 @@ import {
   categoryChip, courseChip, categoryColor, emptyState, asyncSection, confirmDialog,
   formDialog, toast, icon, local, plural, details, progressBar, CATEGORIES, categoryLabel,
 } from '../ui.js';
-import { words, roleOf, capital, isStudyKind, phrases } from '../rolekit.js';
+import { words, roleOf, capital, isStudyKind, phrases, courseName } from '../rolekit.js';
 import { visibleCategories } from '../modulekit.js';
 import * as D from '../dates.js';
 import * as F from '../focuscore.js';
+import { awaitingMarkIds } from '../examkit.js';
 import { completeTask, isOpen } from '../taskkit.js';
 import { notificationState, enableNotifications } from '../reminders.js';
 
@@ -419,8 +420,12 @@ export async function render(root, ctx) {
   // ------------------------------------------------------------ data
   async function loadTasks() {
     try {
-      const list = asList(await api.get('tasks', { scored: 1, status: 'todo,doing' }, { quiet: true, signal: ctx.signal }));
-      ui.tasks = withoutArchived(list, store.courses({ includeArchived: true })).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0)).slice(0, 60);
+      const [rows, upcoming] = await Promise.all([
+        api.get('tasks', { scored: 1, status: 'todo,doing' }, { quiet: true, signal: ctx.signal }),
+        api.list('assessments', { status: 'upcoming' }, { quiet: true, signal: ctx.signal }).catch(() => []), // the picker works without them
+      ]);
+      const ranked = withoutArchived(asList(rows), store.courses({ includeArchived: true })).sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+      ui.tasks = F.awaitingLast(ranked, awaitingMarkIds(upcoming, D.now(), store.courses({ includeArchived: true }))).slice(0, 60);
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       ui.tasksFailed = true;
@@ -484,7 +489,7 @@ export async function render(root, ctx) {
       ui.taskId, { 'aria-label': 'Task', disabled: !ui.tasks.length });
     taskSel.addEventListener('change', () => { ui.taskId = taskSel.value; });
     const courseSel = selectEl(
-      [{ value: '', label: `Pick a ${container}` }, ...store.courses().map((c) => ({ value: c.id, label: `${c.code} · ${c.title}` }))],
+      [{ value: '', label: `Pick a ${container}` }, ...store.courses().map((c) => ({ value: c.id, label: courseName(c) }))],
       ui.courseId, { 'aria-label': capital(container) });
     courseSel.addEventListener('change', () => { ui.courseId = courseSel.value; });
     const catSel = selectEl(visibleCategories(CATEGORIES, store.get('settings'), ui.category), ui.category, { 'aria-label': 'Area' });

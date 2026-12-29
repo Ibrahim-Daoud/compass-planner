@@ -94,6 +94,12 @@ class CourseRiskTests(unittest.TestCase):
         self.assertEqual(r["level"], "critical")
         self.assertTrue(any("6/6" in x for x in r["reasons"]))
 
+    def test_a_limit_of_zero_is_a_limit(self):
+        r = self.risk(absences=1, absence_limit=0)
+        self.assertEqual(r["level"], "critical")
+        self.assertTrue(any("over the limit (1/0)" in x for x in r["reasons"]), r["reasons"])
+        self.assertNotEqual(self.risk(absences=0, absence_limit=0)["level"], "critical")
+
     def test_critical_missed_assessment_recovery_unknown_or_pending(self):
         for rec in ("unknown", "pending"):
             r = self.risk(assessments=[mk_assessment(1, 1, status="missed", recoverable=rec)])
@@ -798,6 +804,18 @@ class CalendarItemTests(unittest.TestCase):
 
 
 class OnboardingTests(unittest.TestCase):
+    def test_each_first_step_leads_to_a_page_where_it_can_be_done_from_nothing(self):
+        items = {i["key"]: i for i in engine.onboarding_status(None, mk_data())["items"]}
+        self.assertEqual(items["deadlines"]["link"], "#/settings?section=data")     # Triage is empty without courses
+        self.assertNotIn("lab", items["lecture_times"]["label"].split())
+        with_course = engine.onboarding_status(None, mk_data(courses=[mk_course(1, "ICSX 100")]))["items"]
+        self.assertEqual(with_course[1]["link"], "#/triage")                        # a place to type one
+
+    def test_classes_a_calendar_file_listed_date_by_date_tick_the_first_step(self):
+        imported = mk_event(1, start="2027-01-04T09:00", end="2027-01-04T10:00", kind="lecture", source_uid="a@x")
+        items = engine.onboarding_status(None, mk_data(events=[imported]))["items"]
+        self.assertTrue(items[0]["done"])
+
     def test_items_complete_from_data_or_flags(self):
         stored = engine.default_onboarding()
         status = engine.onboarding_status(stored, mk_data(people=[{"id": 1}]))
@@ -854,6 +872,15 @@ class OneThingOnceTests(unittest.TestCase):
         out = engine.review_prefill(NOW.date() - timedelta(days=7), self.data, NOW)
         self.assertEqual([d["title"] for d in out["next_week_deadlines"]],
                          ["Draft the report", "Lab report", "Study session"])
+
+
+class DayCountTest(unittest.TestCase):
+    def test_days_ahead_are_calendar_days_whatever_the_time_of_day(self):
+        for clock in ("01:30", "12:00", "23:00"):
+            with self.subTest(clock=clock):
+                now = datetime.fromisoformat(f"2026-12-30T{clock}")
+                task = {"category": "academic", "consequence": 2, "due": "2027-01-14T23:59"}
+                self.assertEqual(engine.score_task(task, now)[1][0], "Due in 15 days")
 
 
 if __name__ == "__main__":

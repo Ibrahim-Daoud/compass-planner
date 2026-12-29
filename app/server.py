@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import VERSION, alerts, api, host, instance, moodledaily, ollama, paths  # noqa: E402
+from app import VERSION, alerts, api, db, host, instance, moodledaily, ollama, paths  # noqa: E402
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = instance.FIRST_PORT
@@ -438,9 +438,30 @@ def _cannot_start(message: str, dialog: bool) -> int:
     return 1
 
 
+def _damaged_advice(db_path: Path) -> str:
+    """What to do about a data file SQLite cannot read. Nothing is moved or replaced for the user."""
+    backups = db_path.parent / "backups"
+    name = db_path.name
+    head = f"The file is damaged, or is not a Compass data file. It was left as it is.\n\nBackups folder:\n{backups}\n\n"
+    if not db.has_good_backup(backups):
+        return head + (f"There are no good backup copies in it. If you have a backup file you downloaded, move {name} "
+                       "somewhere else, open Compass and restore it in Settings > Data.")
+    return head + (f"To go back to a copy: move {name} (and {name}-wal and {name}-shm, if they are there) somewhere "
+                   f"else, copy the newest file in the backups folder that does not start with damaged- to where {name} "
+                   f"was, name the copy {name}, and open Compass. If that one does not open, try the one before it.")
+
+
 def _cannot_open(db_path: Path, exc: Exception, dialog: bool) -> int:
-    return _cannot_start(f"Compass could not open its data:\n{db_path}\n\nCheck that this file and its folder can be "
-                         f"written to.\n\n{type(exc).__name__}: {exc}", dialog)
+    # DatabaseError itself is SQLite's "not a database" / "malformed"; its subclasses (locked, read only) are not.
+    if type(exc) is sqlite3.DatabaseError:
+        advice = _damaged_advice(db_path)
+    elif isinstance(exc, RuntimeError):          # db.migrate: the data is from a newer Compass
+        advice = ("It was last used by a newer version of Compass, so this older one left it unchanged. Install the "
+                  "latest version and open it again.")
+    else:
+        advice = "Check that this file and its folder can be written to."
+    return _cannot_start(f"Compass could not open its data:\n{db_path}\n\n{advice}\n\n{type(exc).__name__}: {exc}",
+                         dialog)
 
 
 def _hand_over(args, dialog: bool = False) -> int:

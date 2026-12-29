@@ -4,6 +4,7 @@
 // POST /flashcards/import {deck, text}, GET /api/assessments (exam types), GET /api/resources/scan.
 // Review keys: Space flips, 1 Again, 2 Hard, 3 Good, 4 Easy. Only .html files count as study guides.
 
+import { courseName, ownTitle } from '../rolekit.js';
 import { api, asList } from '../api.js';
 import { store, currentDay, withoutArchived } from '../store.js';
 import {
@@ -93,7 +94,7 @@ export async function render(root, ctx) {
         const course = store.courses().find((c) => c.code === d.deck);
         return h('li.list-item',
           h('div.list-item-main',
-            h('span.list-item-title', course ? courseChip(course) : d.deck, course ? h('span.small.muted', ` ${course.title}`) : null),
+            h('span.list-item-title', course ? courseChip(course) : d.deck, course && ownTitle(course) ? h('span.small.muted', ` ${course.title}`) : null),
             h('div.list-item-meta',
               d.due > 0 ? chip(`${d.due} due`, { tone: 'accent' }) : chip('None due'),
               chip(`${d.new} new`), h('span', plural(d.total, 'card')))),
@@ -418,7 +419,7 @@ export async function render(root, ctx) {
   // ------------------------------------------------------------ quiz prompt
   function quizDialog({ courseId = '', topic = '' } = {}) {
     const courses = store.courses();
-    const sel = selectEl(courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.title}` })), courseId || (courses[0] && courses[0].id) || '', { 'aria-label': 'Course' });
+    const sel = selectEl(courses.map((c) => ({ value: c.id, label: courseName(c) })), courseId || (courses[0] && courses[0].id) || '', { 'aria-label': 'Course' });
     const topicIn = input({ value: topic, placeholder: 'A chapter, topic or exam name (optional)', 'aria-label': 'Topic' });
     const countIn = input({ type: 'number', min: 3, max: 30, value: 10, 'aria-label': 'Number of questions', class: 'input-sm' });
     const out = h('div');

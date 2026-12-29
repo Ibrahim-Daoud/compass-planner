@@ -181,7 +181,8 @@ class HealthAndBootstrapTests(ApiCase):
 
     def test_bootstrap_shape(self):
         body = self.ok(self.get("/api/bootstrap"))
-        self.assertEqual(set(body), {"settings", "courses", "people", "today", "now", "onboarding"})
+        self.assertEqual(set(body), {"settings", "courses", "people", "today", "now", "onboarding",
+                                     "backups_dir", "data_damaged", "good_backup"})
         self.assertEqual(body["now"], "2026-10-18T09:00")
         self.assertEqual(len(body["courses"]), 9)
         self.assertEqual(body["settings"]["wake_time"], "08:00")
@@ -418,6 +419,18 @@ class DayPlanAttendanceTests(ApiCase):
         self.ok(self.delete(f"/api/attendance?event_id={lecture['id']}&date=2026-10-19"))
         self.rejects(self.delete(f"/api/attendance?event_id={lecture['id']}&date=2026-10-19"), 404)
 
+    def test_a_mark_on_a_day_the_class_no_longer_meets_can_still_be_corrected(self):
+        lecture = self.ok(self.post("/api/events", {
+            "title": "Moved lecture", "kind": "lecture", "start": "2026-10-18T13:00", "end": "2026-10-18T13:50",
+            "recurrence": "weekly", "days_of_week": [0]}), 201)
+        mark = {"event_id": lecture["id"], "date": "2026-10-18", "status": "absent"}
+        self.ok(self.request("PUT", "/api/attendance", mark))
+        self.ok(self.request("PATCH", f"/api/events/{lecture['id']}", {"days_of_week": [2]}))
+        row = self.ok(self.request("PUT", "/api/attendance", dict(mark, status="excused")))
+        self.assertEqual((row["date"], row["status"]), ("2026-10-18", "excused"))
+        # a new mark there is still refused: there is no such class
+        self.rejects(self.request("PUT", "/api/attendance", dict(mark, date="2026-10-25")), 400, "no occurrence")
+
     def test_attendance_validation(self):
         lecture = self.ok(self.post("/api/events", {
             "title": "Val lecture", "kind": "lecture", "start": "2026-10-18T13:00", "end": "2026-10-18T13:50",
@@ -475,6 +488,15 @@ class FocusStatsFlashcardTests(ApiCase):
 
 
 class ReviewOpportunityTests(ApiCase):
+    def test_a_week_that_starts_on_saturday(self):
+        before = self.ok(self.get("/api/settings"))["week_start"]
+        self.addCleanup(self.patch, "/api/settings", {"week_start": before})
+        self.ok(self.patch("/api/settings", {"week_start": 6}))
+        self.assertEqual(self.ok(self.get("/api/stats/week?start=2026-10-21"))["week_start"], "2026-10-17")
+        self.assertEqual(self.ok(self.get("/api/reviews/2026-10-17"))["week_start"], "2026-10-17")
+        self.rejects(self.request("PUT", "/api/reviews/2026-10-18", {}), 400, "saturday")
+        self.rejects(self.patch("/api/settings", {"week_start": 3}), 400, "week_start")
+
     def test_reviews(self):
         blank = self.ok(self.get("/api/reviews/2026-10-11"))
         self.assertEqual((blank["id"], blank["answers"]), (None, {}))

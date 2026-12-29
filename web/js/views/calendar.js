@@ -12,11 +12,11 @@
 import { api, asList } from '../api.js';
 import { store, currentDay, weekStartDay } from '../store.js';
 import {
-  h, mount, button, iconButton, chip, pageHeader, errorState, loading, toast,
+  h, mount, button, iconButton, linkButton, chip, pageHeader, errorState, loading, toast,
   formDialog, confirmDialog, modal, segmented, icon, courseChip, local, debounce,
   labelFor, CATEGORIES, EVENT_KINDS, ASSESSMENT_TYPES, plural,
 } from '../ui.js';
-import { words, roleOf, capital, eventKinds, isStudyKind } from '../rolekit.js';
+import { words, roleOf, capital, eventKinds, isStudyKind, courseName } from '../rolekit.js';
 import { renames } from '../teachkit.js';
 import * as D from '../dates.js';
 import * as C from '../calendarkit.js';
@@ -24,7 +24,7 @@ import { visibleCategories } from '../modulekit.js';
 import { openTaskDialog, focusHref } from '../taskkit.js';
 import { openOccurrenceDialog, restoreOccurrence } from '../occurrences.js';
 import { occurrenceOf, skippedLabel, movedTitle } from '../occurrencekit.js';
-import { EXAM_TYPES, isInProgress, inProgressLabel } from '../examkit.js';
+import { EXAM_TYPES, isInProgress, inProgressLabel, SCORE_FIELDS, beforeTermWarning } from '../examkit.js';
 
 // Pixels per hour: the week is compact enough to scroll comfortably, the day view has big blocks.
 const HOUR_PX = { week: 72, day: 96 };
@@ -155,7 +155,8 @@ export async function render(root, ctx) {
       pageHeader({
         title: 'Calendar',
         subtitle: `Each ${words(store.get('settings')).container} keeps its colour. Dashed means tentative. Tasks and deadlines sit under each day.`,
-        actions: [button('New event', () => openEventDialog({ date: dayMode ? viewDay : (isThisWeek ? today : start), time: '09:00' }), { variant: 'primary', icon: 'plus', size: 'sm' })],
+        actions: [linkButton('Import (.ics)', '#/settings?section=data', { variant: 'ghost', icon: 'upload', size: 'sm' }),
+          button('New event', () => openEventDialog({ date: dayMode ? viewDay : (isThisWeek ? today : start), time: '09:00' }), { variant: 'primary', icon: 'plus', size: 'sm' })],
       }),
       h('div.cal-toolbar',
         dayMode
@@ -298,9 +299,8 @@ export async function render(root, ctx) {
       prayers.filter((p) => p.date === tickDay).map((p) => prayerTick(p, tickDay, startHour, endHour, hp)));
 
     const cols = list.map((d) => {
-      const dow = D.dayOfWeek(d);
       const col = h('div', {
-        class: ['cal-day', d === today && 'is-today', (dow === 5 || dow === 6) && 'is-weekend'],
+        class: ['cal-day', d === today && 'is-today', C.isDayOff(d, store.setting('class_days', [])) && 'is-weekend'],
         style: { height: `${height}px` },
         dataset: { date: d },
         title: 'Click an empty spot to add an event',
@@ -335,7 +335,7 @@ export async function render(root, ctx) {
 
   function dayHead(d, dayMode) {
     const dow = D.dayOfWeek(d);
-    const cls = ['cal-dayhead', d === today && 'is-today', (dow === 5 || dow === 6) && 'is-weekend', dayMode && 'is-day'];
+    const cls = ['cal-dayhead', d === today && 'is-today', C.isDayOff(d, store.setting('class_days', [])) && 'is-weekend', dayMode && 'is-day'];
     const inner = [
       h('span.cal-dayhead-dow', dayMode ? D.DOW_LONG[dow] : D.DOW_SHORT[dow]),
       h('span.cal-dayhead-num', String(D.toDate(d).getDate())),
@@ -720,8 +720,9 @@ export async function render(root, ctx) {
         { name: 'due', label: 'Due', type: 'datetime', required: true },
         { name: 'duration_min', label: 'Exam length (minutes)', type: 'number', min: 1, max: 1440, show: (v) => EXAM_TYPES.includes(v.type), hint: 'Due is the start time. Empty means 2 hours.' },
         { name: 'weight', label: 'Weight (%)', type: 'number', min: 0, max: 100, step: 0.5 },
+        ...SCORE_FIELDS,
         { name: 'notes', label: 'Notes', type: 'textarea', rows: 2 },
-      ].filter((f) => !(taught && (f.name === 'status' || f.name === 'weight'))),
+      ].filter((f) => !(taught && ['status', 'weight', 'score', 'max_score'].includes(f.name))),
       values: a,
       extraActions: (c) => [
         taught ? button('Open course', () => { c.close(null); location.hash = `#/courses/${course.id}`; }, { variant: 'ghost', icon: 'book' }) : null,
@@ -745,7 +746,8 @@ export async function render(root, ctx) {
     });
     if (saved) {
       store.emit('assessments');
-      toast('Saved.', { tone: 'success' });
+      const early = beforeTermWarning(saved, store.setting('term_start', ''));
+      toast(early || 'Saved.', { tone: early ? 'info' : 'success' });
     }
   }
 
@@ -806,7 +808,7 @@ export async function openEventDialog({ event = null, date = currentDay(), time 
     { name: 'title', label: 'Title', type: 'text', full: true, autofocus: true, placeholder: roleOf(store.get('settings')) === 'student' ? 'e.g. CS 101 Lecture (filled from the course if empty)' : `Title (filled from the ${words(store.get('settings')).container} if empty)` },
     { name: 'kind', label: 'Type', type: 'select', options: eventKinds(EVENT_KINDS, store.get('settings'), values.kind) },
     { name: 'category', label: 'Area', type: 'select', options: visibleCategories(CATEGORIES, store.get('settings'), values.category) },
-    { name: 'course_id', label: capital(words(store.get('settings')).container), type: 'select', options: [{ value: '', label: `No ${words(store.get('settings')).container}` }, ...courses.map((c) => ({ value: c.id, label: `${c.code} · ${c.title}` }))], parse: (v) => (v === '' || v == null ? null : Number(v)), show: (v) => COURSE_KINDS.has(v.kind) || v.kind === 'exam' || v.category === 'academic' },
+    { name: 'course_id', label: capital(words(store.get('settings')).container), type: 'select', options: [{ value: '', label: `No ${words(store.get('settings')).container}` }, ...courses.map((c) => ({ value: c.id, label: courseName(c) }))], parse: (v) => (v === '' || v == null ? null : Number(v)), show: (v) => COURSE_KINDS.has(v.kind) || v.kind === 'exam' || v.category === 'academic' },
     // An event of kind exam gets reminders only: the countdown and the study sessions come from an assessment.
     { name: 'exam_note', type: 'heading', label: 'Want a countdown and study sessions?', hint: `Add the exam on the ${words(store.get('settings')).container} page instead (Add assessment). An event here only shows in the calendar and reminds you.`, show: (v) => !editing && v.kind === 'exam' && courses.some((c) => isStudyKind(c.kind)) },
     { name: 'location', label: 'Room or place', type: 'text', placeholder: 'e.g. Room 12' },

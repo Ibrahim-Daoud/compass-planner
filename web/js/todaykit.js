@@ -60,3 +60,10 @@ export function nextPrayer(prayers, now) {
 export function onboardingDone(stored) {
   return new Map((Array.isArray(stored.items) ? stored.items : []).map((i) => [i?.key, !!i?.done]));
 }
+
+/** What `toast` is given after "Not marked yet" is answered. One tap answers it, so one tap takes it back. */
+export function markedToast(status, page, undo) {
+  const sent = status === 'submitted';
+  return [sent ? 'Marked as submitted.' : `Marked as missed. ${page} shows what can be recovered.`,
+    { tone: sent ? 'success' : 'info', action: { label: 'Undo', onClick: undo } }];
+}

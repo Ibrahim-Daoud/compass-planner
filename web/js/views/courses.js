@@ -10,7 +10,7 @@
 
 import { api, asList, refreshCourses, saveSettings } from '../api.js';
 import { readProfile, profilePatch } from '../profilekit.js';
-import { store, currentDay, weekStartDay } from '../store.js';
+import { archivedOnly, store, currentDay, weekStartDay } from '../store.js';
 import {
   h, mount, button, iconButton, linkButton, chip, card, pageHeader, emptyState, asyncSection, toast, formDialog,
   confirmDialog, modal, segmented, selectEl, input, field, textarea, details, progressBar, riskChip, riskColor,
@@ -19,12 +19,12 @@ import {
 import { openTaskDialog, checkButton, taskMeta } from '../taskkit.js';
 import { paperTasks, planValues, planBody, planHint, renames, openTasks, nextDeadline, isShared, sharedOfficeHours } from '../teachkit.js';
 import * as D from '../dates.js';
-import { absenceTone, toneClass } from '../absences.js';
+import { absenceTone, markFromRecord, toneClass } from '../absences.js';
 import { draftEmail, studyPrompt } from '../drafts.js';
-import { EXAM_TYPES, showsDueChip } from '../examkit.js';
-import { words, roleOf, capital, kindsFor, isStudyKind, isWorkKind } from '../rolekit.js';
+import { CURRENT_GRADE_FIELD, EXAM_TYPES, SCORE_FIELDS, beforeTermWarning, showsDueChip, weightNote } from '../examkit.js';
+import { words, roleOf, capital, kindsFor, isStudyKind, isWorkKind, courseName, ownTitle } from '../rolekit.js';
 import { routeVisible } from '../modulekit.js';
-import { classesStart, withTitle } from '../setupcourses.js';
+import { classesStart, withTitle, duplicateCodeProblem, datedClasses } from '../setupcourses.js';
 
 const STATUSES = [
   { value: 'upcoming', label: 'Upcoming' },
@@ -74,8 +74,11 @@ const daysLabel = (days) => (days || []).map((d) => D.DOW_SHORT[d]).join(' ');
 
 function classTimesText(events, courseId, kinds = CLASS_KINDS) {
   const mine = (events || []).filter((e) => String(e.course_id) === String(courseId) && kinds.has(e.kind));
-  if (!mine.length) return '';
-  return mine.map((e) => `${daysLabel(e.days_of_week)} ${D.timePart(e.start)}–${D.timePart(e.end)}${e.location ? ` · ${e.location}` : ''}`).join('  |  ');
+  const dated = datedClasses(mine);
+  const lines = mine.filter((e) => !dated.includes(e))
+    .map((e) => `${daysLabel(e.days_of_week)} ${D.timePart(e.start)}–${D.timePart(e.end)}${e.location ? ` · ${e.location}` : ''}`);
+  if (dated.length) lines.push(`${plural(dated.length, 'date')} from your calendar file`);
+  return lines.join('  |  ');
 }
 
 function recoverChip(m) {
@@ -91,7 +94,7 @@ function recoverChip(m) {
 function riskFacts(r) {
   const limit = r.absence_limit;
   const abs = Number(r.absences) || 0;
-  const ratio = limit ? abs / limit : 0;
+  const ratio = limit ? abs / limit : limit === 0 && abs ? 1 : 0;
   const tone = absenceTone(abs, limit, r);
   const absTone = toneClass(tone);
   const next = r.next_due;
@@ -99,7 +102,7 @@ function riskFacts(r) {
     limit != null
       ? h('div', { class: ['course-abs', absTone] },
         h('div.row-between', h('span.small.muted', 'Absences'), h('span.small.strong.num', `${abs} of ${limit}`)),
-        progressBar(abs, limit, { label: 'Absences used' }),
+        progressBar(abs, limit || abs, { label: 'Absences used' }),
         ratio >= 1 ? h('p.xs.muted', 'At the limit. Talking to your instructor early is the strongest move.')
           : tone === 'danger' ? h('p.xs.muted', 'Close to the limit. Each class matters from here.')
             : tone === 'warn' ? h('p.xs.muted', 'Halfway to the limit. Worth keeping an eye on.') : null)
@@ -141,7 +144,7 @@ function courseFields({ editing = false, kind } = {}) {
     { name: 'folder_path', label: `${noun} folder`, type: 'text', full: true, placeholder: isStudyKind(kind) ? 'D:\\Courses\\CS 101' : 'D:\\Projects\\Website', hint: `Where ${isStudyKind(kind) ? 'your slides and study guides' : 'its files'} live. Compass lists the files and opens them for you.` },
     { name: 'standing_heading', type: 'heading', label: 'Where you stand', hint: 'Fill in what you know. Not sure yet is a fine answer.', show: study },
     { name: 'standing', label: 'Standing', type: 'select', options: STANDINGS, show: study },
-    { name: 'current_grade', label: 'Current grade', type: 'number', min: 0, max: 1000, step: 0.1, show: study },
+    { ...CURRENT_GRADE_FIELD, show: study },
     { name: 'absences_baseline', label: 'Absences before tracking here', type: 'number', min: 0, hint: 'Compass adds the absences you mark from now on.', show: study },
     { name: 'absence_limit', label: 'Absence limit (classes you can miss)', type: 'number', min: 0, hint: 'A number of classes: where an attendance warning starts, from the syllabus. Some universities call this DN or FA.', show: study },
     { name: 'dn_warnings', label: 'Attendance warnings received', type: 'number', min: 0, parse: (v) => (v === null ? 0 : v), validate: nonNeg, show: study },
@@ -186,6 +189,8 @@ async function editCourseDialog(course) {
       if (isWorkKind(v.kind)) body.code = shortName;
       if (!editing) delete body.archived;
       const full = withTitle(body);
+      const problem = duplicateCodeProblem(full, store.courses(), course);
+      if (problem) throw new Error(problem);
       return editing ? api.update('courses', course.id, full) : api.create('courses', full);
     },
   });
@@ -205,7 +210,7 @@ async function renderDashboard(root, ctx) {
     const others = store.courses().some((c) => !c.archived && !isStudyKind(c.kind));
     const [risk, events, assessments, tasks] = await Promise.all([
       api.get('risk'),
-      api.list('events', { recurrence: 'weekly' }).catch(() => null),
+      api.list('events').then((all) => all.filter((e) => e.recurrence === 'weekly' || e.source_uid)).catch(() => null),
       others ? api.list('assessments').catch(() => []) : [],
       others ? api.list('tasks').catch(() => []) : [],
     ]);
@@ -232,6 +237,15 @@ function dashboardBody({ risk, events, assessments, tasks }) {
   const instructor = roleOf(store.get('settings')) === 'instructor';
   const office = instructor ? sharedOfficeHours(events, currentDay()) : [];
   const officeCard = office.length ? officeHoursCard(office) : null;
+  // Archived ones are off every list, so this is the way back to them (Edit, then untick Archive).
+  const archived = archivedOnly(store.courses({ includeArchived: true }));
+  const archivedList = archived.length ? details({
+    summary: `Archived ${containers} (${archived.length})`,
+    body: h('ul.list', archived.map((c) => h('li.list-item',
+      h('div.list-item-main',
+        h('a.list-item-title', { href: `#/courses/${c.id}` }, c.code),
+        ownTitle(c) ? h('div.list-item-meta', h('span', c.title)) : null)))),
+  }) : null;
   if (!risk.length && !others.length) {
     const message = {
       student: 'Add this term\'s courses, then enter class times and deadlines.',
@@ -240,9 +254,10 @@ function dashboardBody({ risk, events, assessments, tasks }) {
     }[roleOf(store.get('settings'))];
     const none = emptyState({
       icon: 'book', title: `No ${containers} yet`, message,
-      action: button(container === 'course' ? 'Add a course' : addContainer, () => editCourseDialog(null), { variant: 'primary', icon: 'plus' }),
+      action: h('div.row', button(container === 'course' ? 'Add a course' : addContainer, () => editCourseDialog(null), { variant: 'primary', icon: 'plus' }),
+        roleOf(store.get('settings')) !== 'other' ? linkButton('Import a timetable (.ics)', '#/settings?section=data', { variant: 'ghost', icon: 'upload' }) : null),
     });
-    return officeCard ? h('div.stack-lg', officeCard, none) : none;
+    return officeCard || archivedList ? h('div.stack-lg', officeCard, none, archivedList) : none;
   }
   const unknown = risk.filter((r) => r.level === 'unknown').length;
   const attention = risk.filter((r) => r.level === 'critical' || r.level === 'high').length;
@@ -250,7 +265,7 @@ function dashboardBody({ risk, events, assessments, tasks }) {
     unknown ? h('div.callout.callout-accent', icon('info'),
       h('div.stack-xs',
         h('p', `${plural(unknown, 'course')} still ${unknown === 1 ? 'needs' : 'need'} an audit.`),
-        h('p.muted', 'The 48-hour triage walks through grade, absences and deadlines one course at a time.'),
+        h('p.muted', 'Triage walks through grade, absences and deadlines one course at a time.'),
         routeVisible('triage', store.get('settings')) ? h('div', linkButton('Open triage', '#/triage', { size: 'sm', variant: 'secondary' })) : null)) : null,
     attention
       ? h('p.muted', `${plural(attention, 'course')} ${attention === 1 ? 'is' : 'are'} worth a closer look first. The most urgent are at the top.`)
@@ -261,7 +276,8 @@ function dashboardBody({ risk, events, assessments, tasks }) {
   return h('div.stack-lg', study,
     shared ? h('p.small.muted.card-line', `Office hours for all your courses: ${shared}`) : null,
     officeCard,
-    others.length ? h('div.course-grid', others.map((c) => otherCard(c, { events, assessments, tasks }))) : null);
+    others.length ? h('div.course-grid', others.map((c) => otherCard(c, { events, assessments, tasks }))) : null,
+    archivedList);
 }
 
 /** What is coming for a taught course (its next exam date) or a project (its next deadline). */
@@ -289,7 +305,7 @@ function otherCard(c, data) {
       h('div.stack-xs.grow',
         h('a.course-card-title', { href: `#/courses/${c.id}` },
           h('span.course-dot', { style: { background: c.color || 'var(--text-3)' }, 'aria-hidden': 'true' }), c.code),
-        h('p.small.muted', c.title)),
+        ownTitle(c) ? h('p.small.muted', c.title) : null),
       chip(nameOfKind(c.kind))),
     h('p.small.card-line', nextLine(c, data)),
     office ? h('p.small.muted.card-line', `Office hours ${office}`) : null,
@@ -305,7 +321,7 @@ function courseCard(r, events) {
       h('div.stack-xs.grow',
         h('a.course-card-title', { href: `#/courses/${r.course_id}` },
           h('span.course-dot', { style: { background: r.color || 'var(--text-3)' }, 'aria-hidden': 'true' }), r.code),
-        h('p.small.muted', r.title)),
+        ownTitle(r) ? h('p.small.muted', r.title) : null),
       riskChip(r.level, { reasons: r.reasons })),
     (r.reasons || []).length ? h('ul.course-reasons', r.reasons.slice(0, 3).map((x) => h('li', x))) : null,
     riskFacts(r),
@@ -418,6 +434,7 @@ async function renderDetail(root, ctx, id) {
   }
 
   let drawCtl = null;
+  let logOpen = false;
   function drawAll() {
     course = store.courseById(id) || course;
     if (drawCtl) drawCtl.abort();
@@ -436,7 +453,7 @@ async function renderDetail(root, ctx, id) {
     const attend = group === 'study' ? own(['attendance', 'events'], attendanceSection()) : null;
     const timesTitle = { study: 'Class times', teaching: 'Class times and office hours', work: 'Weekly sessions' }[group];
     const timesText = {
-      study: 'Weekly lectures and labs. They repeat until the end of term.',
+      study: 'Your weekly classes. They repeat until the end of term.',
       teaching: 'Classes and office hours. They repeat until the end of term.',
       work: 'Time set aside for it each week.',
     }[group];
@@ -460,7 +477,7 @@ async function renderDetail(root, ctx, id) {
     mount(root,
       pageHeader({
         eyebrow: group === 'study' ? 'Course' : nameOfKind(course.kind),
-        title: `${course.code} · ${course.title}`,
+        title: courseName(course),
         subtitle: [course.instructor, course.crn ? `CRN ${course.crn}` : null, course.credits != null ? `${plural(course.credits, 'credit')}` : null].filter(Boolean).join(' · ') || null,
         actions: [
           linkButton(`All ${roleWords().containers}`, '#/courses', { size: 'sm', variant: 'ghost', icon: 'chevron-left' }),
@@ -491,7 +508,7 @@ async function renderDetail(root, ctx, id) {
       const r = rows.find((x) => String(x.course_id) === String(course.id));
       if (!r) return emptyState({ icon: 'info', compact: true, title: 'Not in the risk list', message: 'Archived courses are left out.' });
       return h('div.stack',
-        h('div.row-between', riskChip(r.level), r.level === 'unknown' ? linkButton('Audit in triage', '#/triage', { size: 'sm', variant: 'quiet' }) : null),
+        h('div.row-between', riskChip(r.level), r.level === 'unknown' && routeVisible('triage', store.get('settings')) ? linkButton('Audit in triage', '#/triage', { size: 'sm', variant: 'quiet' }) : null),
         (r.reasons || []).length ? h('ul.course-reasons', r.reasons.map((x) => h('li', x))) : null,
         riskFacts(r));
     }, { lines: 3 });
@@ -502,11 +519,18 @@ async function renderDetail(root, ctx, id) {
     return asyncSection(async () => {
       // A taught course also lists the office hours tied to no course (first-run setup adds them that way).
       const teaching = groupOf(course.kind) === 'teaching';
-      const rows = await api.list('events', teaching ? { recurrence: 'weekly' } : { course_id: course.id, recurrence: 'weekly' });
+      const all = await api.list('events', teaching ? {} : { course_id: course.id });
       const mine = sessionKinds(course.kind);
-      return rows.filter((e) => mine.has(e.kind) && (String(e.course_id) === String(course.id) || isShared(e)));
-    }, (rows) => {
+      return all.filter((e) => (e.recurrence === 'weekly' || e.source_uid)
+        && mine.has(e.kind) && (String(e.course_id) === String(course.id) || isShared(e)));
+    }, (found) => {
+      const dated = datedClasses(found);
+      const rows = found.filter((e) => !dated.includes(e));
+      const fromFile = dated.length
+        ? h('p.small.muted', `${plural(dated.length, 'class date')} from your calendar file. `, h('a', { href: '#/calendar' }, 'See them in Calendar'))
+        : null;
       if (!rows.length) {
+        if (fromFile) return fromFile;
         return emptyState({
           icon: 'calendar', compact: true, title: isWorkKind(course.kind) ? 'No weekly sessions yet' : 'No class times yet',
           message: 'Pick the days, the time and the room once. Today and the calendar fill in from there.',
@@ -514,7 +538,7 @@ async function renderDetail(root, ctx, id) {
         });
       }
       const termEnd = store.setting('term_end', null);
-      return h('ul.list', rows.map((e) => h('li.list-item',
+      return h('div.stack-sm', fromFile, h('ul.list', rows.map((e) => h('li.list-item',
         h('div.list-item-main',
           h('span.list-item-title', `${daysLabel(e.days_of_week)} · ${D.timePart(e.start)}–${D.timePart(e.end)}`),
           h('div.list-item-meta',
@@ -526,7 +550,7 @@ async function renderDetail(root, ctx, id) {
             !e.confirmed ? chip('Tentative') : null)),
         h('div.list-item-actions',
           iconButton('edit', `Edit ${e.title}`, () => classTimeDialog(course, e), { size: 'sm' }),
-          iconButton('trash', `Delete ${e.title}`, () => deleteClassTime(course, e), { size: 'sm' })))));
+          iconButton('trash', `Delete ${e.title}`, () => deleteClassTime(course, e), { size: 'sm' }))))));
     }, { lines: 2 });
   }
 
@@ -542,12 +566,12 @@ async function renderDetail(root, ctx, id) {
       }
       const open = rows.filter((a) => a.status === 'upcoming').sort((a, b) => D.compareISO(a.due, b.due));
       const rest = rows.filter((a) => a.status !== 'upcoming').sort((a, b) => D.compareISO(b.due, a.due));
-      const weight = rows.reduce((n, a) => n + (Number(a.weight) || 0), 0);
+      const weights = weightNote(rows);
       return h('div.stack-sm',
         h('div.table-wrap', h('table.table.course-table',
           h('thead', h('tr', ['Assessment', 'Due', 'Weight', 'Status', ''].map((t, i) => h('th', { scope: 'col' }, i === 4 ? h('span.visually-hidden', 'Actions') : t)))),
           h('tbody', [...open, ...rest].map(assessmentRow)))),
-        weight ? h('p.xs.subtle', `Weights entered add up to ${Math.round(weight * 10) / 10}%.`) : null);
+        weights ? h('p.xs.subtle', weights) : null);
     }, { lines: 3 });
   }
 
@@ -599,8 +623,7 @@ async function renderDetail(root, ctx, id) {
         { name: 'due', label: 'Due', type: 'datetime', required: true },
         { name: 'duration_min', label: 'Exam length (minutes)', type: 'number', min: 1, max: 1440, show: (v) => EXAM_TYPES.includes(v.type), hint: 'Due is the start time. Empty means 2 hours.' },
         { name: 'weight', label: 'Weight (% of course)', type: 'number', min: 0, max: 100, step: 0.5 },
-        { name: 'score', label: 'Score', type: 'number', min: 0, step: 0.1, show: (v) => v.status === 'graded' },
-        { name: 'max_score', label: 'Out of', type: 'number', min: 0, step: 0.1, show: (v) => v.status === 'graded' },
+        ...SCORE_FIELDS,
         { name: 'recoverable', label: 'Can it be made up?', type: 'select', options: RECOVERABLE, show: (v) => v.status === 'missed' },
         { name: 'recovery_action', label: 'What was agreed or the next step', type: 'text', full: true, show: (v) => v.status === 'missed' },
         { name: 'notes', label: 'Notes', type: 'textarea', rows: 2 },
@@ -621,7 +644,8 @@ async function renderDetail(root, ctx, id) {
     });
     if (saved) {
       store.emit('assessments');
-      toast(editing ? 'Saved.' : 'Added.', { tone: 'success' });
+      const early = beforeTermWarning(saved, store.setting('term_start', ''));
+      toast(early || (editing ? 'Saved.' : 'Added.'), { tone: early ? 'info' : 'success' });
     }
   }
 
@@ -785,15 +809,22 @@ async function renderDetail(root, ctx, id) {
               ? 'Each class shows up here once it has started, so you can mark it.'
               : 'Once class times are added, each class from the last four weeks shows up here.',
           }),
-        sorted.length ? details({
+        sorted.length ? logDisclosure(details({
           summary: `Full log (${sorted.length})`,
+          open: logOpen,
           body: h('ul.list', sorted.map((r) => h('li.list-item',
             h('div.list-item-main',
               h('span.list-item-title', D.formatDate(r.date, 'short')),
               h('div.list-item-meta', h('span', r.title || ''), r.note ? h('span', r.note) : null)),
-            h('div.list-item-actions', chip(labelFor(ATTENDANCE, r.status), { tone: r.status === 'absent' ? 'warn' : r.status === 'excused' ? 'info' : 'success' }))))),
-        }) : null);
+            h('div.list-item-actions', attendanceControl(markFromRecord(r)))))),
+        })) : null);
     }, { lines: 3 });
+  }
+
+  /** Marking inside the full log reloads the section: keep the log open across that. */
+  function logDisclosure(el) {
+    el.addEventListener('toggle', () => { logOpen = el.open; });
+    return el;
   }
 
   function attendanceControl(o) {

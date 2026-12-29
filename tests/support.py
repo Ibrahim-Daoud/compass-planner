@@ -21,6 +21,21 @@ LEGACY_ENGINE_SETTINGS = {"wake_time": "08:00", "sleep_time": "00:30", "class_da
 NOW = datetime(2026, 10, 18, 9, 0)
 
 
+def damage_a_page(path):
+    """Overwrite one page of a database so it still opens and reads, but fails ``PRAGMA quick_check``."""
+    conn = db.connect(path)
+    with conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS scratch_damage (x TEXT)")
+        conn.execute("INSERT INTO scratch_damage VALUES ('x')")
+    page = conn.execute("PRAGMA page_size").fetchone()[0]
+    root = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = 'scratch_damage'").fetchone()[0]
+    conn.execute("PRAGMA journal_mode = DELETE")              # everything into the one file
+    conn.close()
+    with open(path, "r+b") as handle:
+        handle.seek((root - 1) * page)
+        handle.write(b"\xff" * page)
+
+
 def mk_settings(**over):
     s = copy.deepcopy(engine.DEFAULT_SETTINGS)
     s.update(LEGACY_ENGINE_SETTINGS)

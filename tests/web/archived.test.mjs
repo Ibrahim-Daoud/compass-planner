@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createStore, withoutArchived } from '../../web/js/store.js';
+import { archivedOnly, createStore, withoutArchived } from '../../web/js/store.js';
 
 const courses = [{ id: 1, code: 'SW 612', archived: 1 }, { id: 2, code: 'SW 614', archived: 0 }];
 
@@ -17,4 +17,10 @@ test('a task form keeps the archived course its task already has', () => {
   assert.deepEqual(store.courses().map((c) => c.id), [2]);
   assert.deepEqual(store.courses({ keep: 1 }).map((c) => c.id), [1, 2]);
   assert.deepEqual(store.courses({ keep: null }).map((c) => c.id), [2]);
+});
+
+test('archivedOnly lists what the Courses page offers to open again, by code', () => {
+  const all = [{ id: 1, code: 'ZOO 1', archived: 1 }, { id: 2, code: 'ART 2', archived: 0 }, { id: 3, code: 'BIO 3', archived: 1 }];
+  assert.deepEqual(archivedOnly(all).map((c) => c.code), ['BIO 3', 'ZOO 1']);
+  assert.deepEqual(archivedOnly(undefined), []);
 });

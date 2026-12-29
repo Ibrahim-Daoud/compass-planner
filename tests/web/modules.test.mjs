@@ -165,3 +165,7 @@ test('prayer times: the module switch also turns the daily blocks on and off', (
   assert.equal(prayerShown(settings(true, false)), true);
   assert.equal(prayerShown(settings(false, true)), true);      // switched on before the module existed
 });
+
+test('days ahead in an urgency reason are calendar days, like the countdown', () => {
+  assert.equal(urgency('2027-01-14T23:59', '2026-12-30T01:30').reason, 'Due in 15 days');
+});

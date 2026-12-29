@@ -70,6 +70,7 @@ class App:
         self.email_inline = False         # tests run an email check in the request instead of a thread
         self.secret: bytes | None = None  # the per-user secret (app.instance); set by server.py for a managed launch
         self.request_stop = None          # server.py sets a function that stops the server (POST /api/quit)
+        self.damaged = False              # the last backup failed SQLite's check: the page says so
 
     def now(self) -> datetime:
         return self.clock()
@@ -101,6 +102,7 @@ class App:
         backup = None
         if make_backup:
             backup = db.backup_database(self.db_path, self.backups_dir, self.now(), keep=14)
+            self.damaged = backup.name.startswith(db.DAMAGED_PREFIX)
         return {"schema_version": version, "seeded": seeded, "backup": str(backup) if backup else None}
 
 
@@ -348,6 +350,9 @@ def h_bootstrap(rq):
         "today": engine.today_payload(rq.today, rq.now, data),
         "now": fmt_dt(rq.now),
         "onboarding": engine.onboarding_status(data["settings"].get("onboarding"), data),
+        "backups_dir": str(rq.app.backups_dir),
+        "data_damaged": rq.app.damaged,
+        "good_backup": db.has_good_backup(rq.app.backups_dir),
     }
 
 
@@ -436,7 +441,9 @@ def h_attendance_put(rq):
     if rc.find_occurrence(event, day, term_end) is None:
         if rc.find_occurrence(event, day, term_end, include_skipped=True) is not None:
             raise ApiError(400, f"That day is skipped ({day}), so there is nothing to mark")
-        raise ApiError(400, f"That event has no occurrence on {day}")
+        # A mark left on a day the class no longer meets is kept, so it can still be corrected.
+        if not rq.conn.execute("SELECT 1 FROM attendance WHERE event_id = ? AND date = ?", (event_id, day)).fetchone():
+            raise ApiError(400, f"That event has no occurrence on {day}")
     rest = {k: v for k, v in body.items() if k not in ("event_id", "date")}
     return db.upsert_row(rq.conn, "attendance", {"event_id": event_id, "date": day}, rest, rq.now)
 
@@ -764,7 +771,7 @@ def _review_week(rq: Request, text: str) -> str:
     day = parse_date(_valid_date(text))
     wstart = _week_start_setting(rq)
     if rc.dow(day) != wstart:
-        raise ApiError(400, f"week_start: must be a {'Monday' if wstart == 1 else 'Sunday'}")
+        raise ApiError(400, f"week_start: must be a { {0: 'Sunday', 1: 'Monday', 6: 'Saturday'}[wstart]}")
     return fmt_date(day)
 
 
@@ -879,7 +886,8 @@ def h_import_ics(rq):
     for item in plan["classes"]:
         _add_imported_class(rq, item)
     counted = ("skipped", "unmatched", "own", "cancelled", "repeating", "changed_instances", "unknown_zone",
-               "classes_kept", "past_repeats", "cancelled_kept", "old_single", "capped", "open_until")
+               "classes_kept", "past_repeats", "cancelled_kept", "old_single", "capped",
+               "capped_classes", "open_until")
     return {"created": len(plan["creates"]) + len(plan["classes"]), "updated": len(plan["updates"]),
             "classes": len(plan["classes"]), "past": past, **{name: plan[name] for name in counted}}
 
@@ -913,7 +921,8 @@ def h_open(rq):
 def h_backup(rq):
     rq.conn.commit()
     path = db.backup_database(rq.app.db_path, rq.app.backups_dir, rq.now, keep=14)
-    return {"path": str(path)}
+    rq.app.damaged = path.name.startswith(db.DAMAGED_PREFIX)
+    return {"path": str(path), "damaged": rq.app.damaged}
 
 
 # --------------------------------------------------------------------------
@@ -1344,6 +1353,7 @@ def h_restore(rq):
         out = dataops.restore(rq.app.db_path, rq.app.backups_dir, rq.raw_body, rq.now)
     except dataops.RestoreError as exc:
         raise ApiError(400, str(exc)) from None
+    rq.app.damaged = False              # the restored copy passed the integrity check
     conn = rq.app.connect()
     try:
         new_url = db.get_settings(conn).get("moodle_url") or ""

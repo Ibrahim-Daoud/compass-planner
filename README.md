@@ -21,6 +21,9 @@ on your computer.
 
 Compass needs Windows 10 or 11 and a current browser.
 
+Closing the browser tab does not close Compass: open **Compass** from the Start menu again to get the page back. To
+close it completely, click **Quit Compass** in the sidebar.
+
 **Mac (beta, not yet tried by a person on a real Mac):** from the same page, take the `.dmg` ending in `arm64` for Apple
 silicon or `x64` for an Intel Mac. Open it and drag Compass to Applications. The app is not signed, so the first launch
 is blocked: open System Settings > Privacy & Security and press **Open Anyway**. Your data is in
@@ -40,8 +43,8 @@ follow. A student is asked for:
 6. Which extra pages you want (club, career, research, prayer times).
 7. Optional connections: your Moodle address, Windows notifications, start with Windows.
 
-If you teach, setup asks for the term and the courses you teach, and skips exam dates. For something else, it asks for
-your projects and weekly routines instead of courses and exams.
+If you teach, setup asks for the term and the courses you teach (or import your teaching timetable, .ics), and skips
+exam dates. For something else, it asks for your projects and weekly routines instead of courses and exams.
 
 Every step can be skipped, and you can run it again from Settings under General. After that, open **Today** each morning:
 it counts down to your exams, lays out study sessions before them and suggests at most three priorities.
@@ -67,7 +70,8 @@ one. Today also offers it from a week after the last day of term.
 - **Weekly review** with a few short questions.
 - **Optional sections** you can switch on in Settings: a club board for decisions and people, career goals, research
   work, and prayer times.
-- **Backups.** A copy is saved on every start (the newest 14 are kept). You can also download a backup file and restore
+- **Backups.** A copy is saved on every start (the newest 14 are kept). If the data file is found to be damaged, the
+  copy is named `damaged-…`, the good copies are kept and Compass tells you. You can also download a backup file and restore
   from one in Settings.
 - **New term.** Settings > General > Start a new term archives the courses you pick, sets the new dates and lists past
   terms. Nothing is deleted, and a `before-term` backup is saved first (the newest 5 are kept).
@@ -83,6 +87,15 @@ Everything is in `%LOCALAPPDATA%\Compass`:
 Compass does not use any online storage. Keep `compass.db` out of OneDrive and similar sync tools, because syncing a
 database that is open can damage it. Use the backups for safekeeping instead.
 
+## Moving to another computer
+
+1. On the old computer, open **Settings > Data** and click **Download backup**. Copy that file to the new computer.
+2. Install Compass on the new computer and open it. On the first screen, choose **Restore a backup**, pick the file and
+   click **Restore**, then **Reload Compass**.
+3. Set up again what belongs to the computer and not to the backup: connect Moodle under **Settings > Moodle** (saved
+   sign-in keys are not in a backup), turn **Start with Windows** on under **Settings > Alerts** if you want it, and
+   check any course folders, which still name places on the old computer.
+
 ## Updating, and going back
 
 To update on Windows, run the newer installer over the old one. It closes a running Compass first, and your data is
@@ -93,7 +106,7 @@ Before a newer version changes your data for the first time, it saves a copy as
 has upgraded. To go back to the version you had:
 
 1. Close Compass (**Quit Compass** in the sidebar).
-2. Uninstall it (your data is kept) and install the older version from the
+2. Uninstall it (your data is kept; see **Uninstall** below for what is removed) and install the older version from the
    [releases page](https://github.com/Ibrahim-Daoud/compass-planner/releases).
 3. Open `%LOCALAPPDATA%\Compass`. Move `compass.db` somewhere else, together with `compass.db-wal` and
    `compass.db-shm` if they are there. Keep them until you are sure you do not need them.
@@ -102,10 +115,25 @@ has upgraded. To go back to the version you had:
 
 On a Mac the folder is `~/Library/Application Support/Compass`.
 
+## If Compass says it could not open its data
+
+If the message says the file is damaged, Compass has left it untouched. To go back to the newest copy:
+
+1. Open `%LOCALAPPDATA%\Compass`. Move `compass.db` somewhere else, together with `compass.db-wal` and
+   `compass.db-shm` if they are there.
+2. Copy the newest file from `backups` whose name does not start with `damaged-` into that folder and name the copy
+   `compass.db`.
+3. Open Compass. If that copy does not open either, try the one before it.
+
+On a Mac the folder is `~/Library/Application Support/Compass`.
+
 ## Uninstall
 
 Use **Apps > Installed apps** in Windows. Your data is kept. To remove it as well, delete the `%LOCALAPPDATA%\Compass`
 folder afterwards.
+
+Uninstalling also removes the saved Moodle keys, the Start with Windows shortcut and the Moodle sign-in link handler.
+If you install again, connect Moodle and turn Start with Windows on again.
 
 ## Privacy
 

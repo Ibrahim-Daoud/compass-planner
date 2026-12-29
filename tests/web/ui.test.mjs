@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { h, svg, safeHref, unfinished } from '../../web/js/ui.js';
@@ -55,4 +56,14 @@ test('a half typed date or number is reported instead of being saved as empty', 
   assert.equal(unfinished(fields, controls('weight')).message, 'Weight needs a number. Finish it or clear it.');
   assert.equal(unfinished(fields, controls('plan')).message, 'Plan for is not complete. Finish it or clear it.');
   assert.equal(unfinished(fields, controls('due'), { due: { hidden: true } }), null);
+});
+
+test('a very long course code, title or deadline name wraps instead of widening the page', () => {
+  const css = readFileSync(new URL('../../web/css/app.css', import.meta.url), 'utf8');
+  for (const selector of ['.course-card', '.page-title']) {
+    const rule = css.match(new RegExp(`^\\${selector} \\{[^}]*\\}`, 'm'));
+    assert.match(rule?.[0] || '', /overflow-wrap: anywhere;/, selector);
+  }
+  // ... without squeezing the risk chip beside the name until it is cut off
+  assert.match(css, /^\.course-card-head > \.chip \{ flex: none; \}/m);
 });

@@ -5,6 +5,8 @@
 //   { key, op, said, summary, fields, warnings, notes, error, checked, edits? }
 // `checked` is whether the row will be applied; `edits` is the overlay sent to /apply when the row was edited.
 
+import { courseName } from './rolekit.js';
+
 export const MAX_TEXT = 500;      // a spoken or typed sentence
 export const MAX_PASTE = 4000;    // a pasted email or announcement (V3-DESIGN 4.2)
 
@@ -211,7 +213,7 @@ export function replaceRow(rows, key, result) {
 
 /** Field definitions for `buildForm` for a row's Edit dialog. `lists` holds the option lists from ui.js. */
 export function editFields(op, lists = {}) {
-  const courses = (lists.courses || []).map((c) => ({ value: c.id, label: `${c.code} ${c.title || ''}`.trim() }));
+  const courses = (lists.courses || []).map((c) => ({ value: c.id, label: courseName(c, ' ') }));
   const opt = (arr) => (arr || []).map((o) => (typeof o === 'string' ? { value: o, label: o } : o));
   const container = lists.container || 'course'; // rolekit words(): "project" for the other role
   const course = (required) => ({
@@ -347,4 +349,12 @@ export function statusChip(status) {
 export function choiceLabel(choice, max = 90) {
   const label = String(choice.label || '');
   return label.length > max ? `${label.slice(0, max - 1)}…` : label;
+}
+
+/** Shown under the box: what a sentence can do, with no model needed. */
+export const TELL_EXAMPLES = "Try 'add task read chapter 3 by Friday', 'I finished problem set 6' or 'what should I do now'.";
+
+/** Win + H is Windows voice typing; other systems are not told to press it. */
+export function hasWinVoiceTyping(platform) {
+  return /^win/i.test(String(platform || ''));
 }

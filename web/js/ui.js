@@ -120,8 +120,41 @@ export function svg(tag, attrs = {}, ...children) {
 
 /** Replace root's children. */
 export function mount(root, ...children) {
+  const restore = keepFocus(root);
   root.replaceChildren(...flatten(children));
+  restore();
   return root;
+}
+
+const FOCUSABLE = 'button, a[href], input, select, textarea, summary, [tabindex]';
+const focusName = (el) => el.getAttribute('aria-label') || el.getAttribute('name') || el.textContent.trim();
+
+// The last button pressed: a tick circle disables itself while it saves, which drops its focus.
+let pressed = null;
+globalThis.document?.addEventListener?.('click', (e) => { pressed = e.target.closest?.('button') || null; }, true);
+
+/**
+ * Remember which control inside root has the keyboard focus. The returned function puts it
+ * back after a redraw, so focus does not fall to the top of the page. A tick circle or title
+ * that is gone hands over to the one now in its place; a plain button never does, as its
+ * neighbour may do something else, so the page itself takes the focus.
+ */
+function keepFocus(root) {
+  let was = typeof document === 'undefined' ? null : document.activeElement;
+  if (was && was === document.body && pressed?.disabled) was = pressed;
+  if (!was || was === root || !root.contains?.(was)) return () => {};
+  const { tagName, className } = was;
+  const name = focusName(was);
+  const alike = () => [...root.querySelectorAll(FOCUSABLE)].filter((el) => el.tagName === tagName && el.className === className);
+  const at = alike().indexOf(was);
+  return () => {
+    if (at < 0 || (document.activeElement && document.activeElement !== document.body)) return;
+    const list = alike();
+    const next = (list[at] && focusName(list[at]) === name ? list[at] : null)
+      || list.find((el) => focusName(el) === name)
+      || (was.classList.contains('btn') ? document.getElementById('view') : list[Math.min(at, list.length - 1)]);
+    if (next) next.focus({ preventScroll: true });
+  };
 }
 
 export function clear(el) {
@@ -287,6 +320,7 @@ export function button(label, onClick, opts = {}) {
       const result = onClick(e);
       if (result && typeof result.then === 'function') {
         btn.setAttribute('aria-busy', 'true');
+        const hadFocus = document.activeElement === btn || e.detail === 0;   // detail 0: pressed from the keyboard
         btn.disabled = true;
         try {
           await result;
@@ -295,6 +329,8 @@ export function button(label, onClick, opts = {}) {
         } finally {
           btn.removeAttribute('aria-busy');
           btn.disabled = !!disabled;
+          // Disabling a button drops its focus; give it back if nothing else took it.
+          if (hadFocus && btn.isConnected && document.activeElement === document.body) btn.focus({ preventScroll: true });
         }
       }
     });
@@ -342,7 +378,8 @@ function toastRegion() {
  * tone: 'info' (default) | 'success' | 'warn' | 'error'. timeout 0 keeps it until closed.
  */
 export function toast(message, opts = {}) {
-  const { tone = 'info', action, timeout = tone === 'error' ? 7000 : 4500, title } = opts;
+  // An error stays until it is dismissed; an Undo gets time to be reached.
+  const { tone = 'info', action, timeout = tone === 'error' ? 0 : action ? 10000 : 4500, title } = opts;
   const region = toastRegion();
   const iconName = { success: 'check', warn: 'info', error: 'alert', info: 'info' }[tone] || 'info';
   let timer = null;
@@ -365,6 +402,8 @@ export function toast(message, opts = {}) {
     timer = setTimeout(close, timeout);
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', () => { timer = setTimeout(close, 2500); });
+    el.addEventListener('focusin', () => clearTimeout(timer));
+    el.addEventListener('focusout', () => { clearTimeout(timer); timer = setTimeout(close, 2500); });
   }
   return { close };
 }
@@ -390,6 +429,8 @@ export function errorMessage(err) {
 export function modal(opts = {}) {
   const { title, description, body, footer, size = 'md', dismissible = true, onClose, className } = opts;
   const opener = document.activeElement;
+  const view = document.getElementById('view');
+  const refocus = view ? keepFocus(view) : () => {};
   const titleId = uid('dlg-title');
   const descId = description ? uid('dlg-desc') : null;
   let resolve;
@@ -433,6 +474,7 @@ export function modal(opts = {}) {
     if (onClose) onClose(returnValue);
     resolve(returnValue);
     if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
+    else refocus();
   });
   document.body.append(dialog);
   dialog.showModal();
@@ -735,10 +777,19 @@ export function buildForm(fields, values = {}) {
     return out;
   }
 
+  let invalid = null;   // the control the last validate() complained about
+
+  function blame(name) {
+    const c = controls[name];
+    invalid = c && c.matches?.('input, select, textarea') ? c : null;
+    if (c && c.focus) c.focus();
+  }
+
   function validate(vals) {
+    invalid = null;
     const half = unfinished(fields, controls, wrappers);
     if (half) {
-      if (controls[half.field.name].focus) controls[half.field.name].focus();
+      blame(half.field.name);
       return half.message;
     }
     for (const f of fields) {
@@ -746,14 +797,17 @@ export function buildForm(fields, values = {}) {
       if (wrappers[f.name] && wrappers[f.name].hidden) continue;
       const v = vals[f.name];
       if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) {
-        if (controls[f.name] && controls[f.name].focus) controls[f.name].focus();
+        blame(f.name);
         return `${f.label || f.name} is needed.`;
       }
     }
     for (const f of fields) {
       if (f.validate && !(wrappers[f.name] && wrappers[f.name].hidden)) {
         const msg = f.validate(vals[f.name], vals);
-        if (msg) return msg;
+        if (msg) {
+          blame(f.name);
+          return msg;
+        }
       }
     }
     return null;
@@ -773,6 +827,16 @@ export function buildForm(fields, values = {}) {
   function setError(msg) {
     errorEl.textContent = msg || '';
     errorEl.hidden = !msg;
+    for (const c of el.querySelectorAll('[aria-invalid]')) {
+      c.removeAttribute('aria-invalid');
+      c.removeAttribute('aria-errormessage');
+    }
+    if (msg && invalid) {
+      errorEl.id = `${formId}-error`;
+      invalid.setAttribute('aria-invalid', 'true');
+      invalid.setAttribute('aria-errormessage', errorEl.id);
+    }
+    invalid = null;
   }
 
   return { el, read, validate, setError, controls, wrappers, refresh: refreshVisibility };

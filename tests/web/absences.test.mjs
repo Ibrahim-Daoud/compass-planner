@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { absenceTone, toneClass } from '../../web/js/absences.js';
+import { absenceTone, markFromRecord, toneClass } from '../../web/js/absences.js';
 
 test('absences: ratio fallback is amber from half, red from 75%, at one left or at the limit', () => {
   assert.equal(absenceTone(0, 6), 'ok');
@@ -13,6 +13,9 @@ test('absences: ratio fallback is amber from half, red from 75%, at one left or 
   assert.equal(absenceTone(1, 2), 'danger'); // one left
   assert.equal(absenceTone(0, 1), 'ok');
   assert.equal(absenceTone(2, null), 'ok');
+  assert.equal(absenceTone(1, 0), 'danger'); // a limit of no absences at all
+  assert.equal(absenceTone(0, 0), 'ok');
+  assert.equal(absenceTone(2, ''), 'ok');
 });
 
 test('absences: a risk level about absences can raise the tone but never lower it', () => {
@@ -30,4 +33,9 @@ test('absences: tone classes', () => {
   assert.equal(toneClass('ok'), '');
   assert.equal(toneClass('warn'), 'is-warn');
   assert.equal(toneClass('danger'), 'is-danger');
+});
+
+test('absences: a row of the full log can be marked again like a recent class', () => {
+  const record = { id: 9, event_id: 3, date: '2026-02-04', status: 'absent', title: 'Class' };
+  assert.deepEqual(markFromRecord(record), { ref_id: 3, date: '2026-02-04', attendance: 'absent' });
 });

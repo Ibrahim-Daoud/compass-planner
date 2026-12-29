@@ -430,6 +430,7 @@ MAX_SERIES_DATES = 10_000         # dates walked for one series (past ones inclu
 MAX_FILE_DATES = 50_000
 MAX_SERIES_ITEMS = 200            # dates one series, and all of one file, may bring in from today on
 MAX_FILE_ITEMS = 500             # each new assessment is also planned for, so this is what an import can take
+MAX_FILE_CLASSES = 2_000          # classes listed date by date are not planned for, so a year of them fits
 
 _DURATION = re.compile(r"^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
 
@@ -689,6 +690,35 @@ def _is_class(ev: dict) -> bool:
     return (lab_session or guess_type(title) == "other") and not _SUFFIX.search(ev["summary"].strip())
 
 
+# "Lecture 1", "Tutorial #2": the number is which meeting it is, not which class.
+_MEETING_NUMBER = re.compile(r"\b(lecture|tutorial|seminar|workshop|practical|lab|class|session)[ #\-]{0,3}\d+\)?$")
+
+
+# Two of these with one title are still work to hand in or sit, not a class. The second kind can also name what a
+# class is about ("Essay workshop").
+_DEADLINE_WORD = re.compile(r"\b(deadline|submission|submit|hand[- ]?in|turn[- ]?in|class test)\b", re.IGNORECASE)
+_WORK_WORD = re.compile(r"\b(test|viva|coursework|essay|worksheet|problem sheet|draft|response)\b", re.IGNORECASE)
+_CLASS_WORD = re.compile(r"\b(lecture|tutorial|seminar|workshop|practical|class|session|lab|laboratory)\b", re.IGNORECASE)
+
+
+def _reads_as_work(title: str) -> bool:
+    return bool(_DEADLINE_WORD.search(title) or (_WORK_WORD.search(title) and not _CLASS_WORD.search(title)))
+
+
+def _class_key(summary: str) -> str:
+    return _MEETING_NUMBER.sub(r"\1", clean_title(summary).lower())
+
+
+def _listed_classes(events: list[dict]) -> set[str]:
+    """Titles (lower case) of classes a timetable lists one date at a time: the same one on two dates or more."""
+    days: dict[str, set] = {}
+    for ev in events:
+        if ev.get("start") and not (ev["instance"] or ev["repeats"] or ev["cancelled"]) and _is_class(ev) \
+                and not _reads_as_work(ev["summary"]):
+            days.setdefault(_class_key(ev["summary"]), set()).add(ev["start"].date())
+    return {title for title, found in days.items() if len(found) > 1}
+
+
 def _occurrences(master: dict, rule: dict, instances: list[dict], horizon, budget: dict):
     """``(dates, instances that fit no date, cut)`` of a weekly series. A date is ``{wall, local, gone, moved}``:
     ``gone`` is one left out or cancelled, ``moved`` the changed instance that stands for it. ``horizon`` ends a series
@@ -893,7 +923,7 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
     remembered: [(assessment_id, {import_title?, import_due?})], skipped: int,
     unmatched: [{uid, summary, due}], own: int, cancelled: int, repeating: int, changed_instances: int,
     unknown_zone: int, classes: [{uid, fields, exceptions}], classes_kept: int, past_repeats: int,
-    cancelled_kept: int, old_single: int, capped: int, open_until: str}``.
+    cancelled_kept: int, old_single: int, capped: int, capped_classes: int, open_until: str}``.
     ``own`` (a Compass export) and ``cancelled`` (``STATUS:CANCELLED``) count some of the skipped items.
     ``repeating`` counts the series that came in as one date, ``changed_instances`` changed dates left out.
     ``unknown_zone`` counts the items taken in with a time that could not be converted. ``remembered`` are the new
@@ -903,17 +933,20 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
     For weekly series: ``classes`` are events to add (``exceptions`` = ``{date: (skip|move, new_start, new_end)}``),
     ``classes_kept`` ones already there and left as they are, ``old_single`` new ones that an earlier version also
     imported as one assessment (left alone). ``past_repeats`` counts past dates not brought in, ``cancelled_kept``
-    dates the calendar no longer has that are still here, ``capped`` series cut short, and ``open_until`` is where
+    dates the calendar no longer has that are still here, ``capped`` series cut short,
+    ``capped_classes`` single-dated classes over their limit (the next import of the file adds them), and ``open_until`` is where
     series with no end stopped ("" when none was turned into dates).
     """
     plan = {"creates": [], "updates": [], "skipped": 0, "unmatched": [], "remembered": [], "own": 0, "cancelled": 0,
             "repeating": 0, "changed_instances": 0, "unknown_zone": 0, "classes": [], "classes_kept": 0,
-            "past_repeats": 0, "cancelled_kept": 0, "old_single": 0, "capped": 0, "open_until": ""}
+            "past_repeats": 0, "cancelled_kept": 0, "old_single": 0, "capped": 0, "capped_classes": 0, "open_until": ""}
     seen: set[str] = set()
     came_in: set[str] = set()                 # UIDs that are (or already were) an assessment
     repeating: set[str] = set()
     expanded: set[str] = set()                # weekly series: their changed instances are dealt with there
     default_course = next((c for c in courses if c["id"] == default_course_id), None)
+    listed = _listed_classes(events)
+    said: set[str] = set()                    # classes of no course are listed once each
     instances: dict[str, list] = {}
     for ev in events:
         if ev["instance"] and ev.get("uid"):
@@ -924,7 +957,7 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
         term_day = None
     ctx = {"now": now or localtime.now(), "term_end": term_day, "existing": existing_by_uid,
            "classes": existing_classes, "courses": courses, "seen": seen,
-           "budget": {"dates": MAX_FILE_DATES, "items": MAX_FILE_ITEMS}}
+           "budget": {"dates": MAX_FILE_DATES, "items": MAX_FILE_ITEMS, "dated": MAX_FILE_CLASSES}}
 
     # A series that is not expanded is stood for by its first date, wherever the file lists the changed instances
     # (RECURRENCE-ID), so those are looked at last.
@@ -976,6 +1009,25 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
             if ev["repeats"]:
                 repeating.add(uid)
             _take_existing(plan, existing, title, due)
+            continue
+
+        if uid in ctx["classes"]:             # already in the timetable
+            plan["classes_kept"] += 1
+            plan["skipped"] += 1
+            continue
+        if _class_key(ev["summary"]) in listed and not ev["repeats"] and _is_class(ev):
+            if course is None:
+                if _class_key(ev["summary"]) not in said:
+                    said.add(_class_key(ev["summary"]))
+                    plan["unmatched"].append({"uid": uid, "summary": ev["summary"], "due": due})
+            elif ctx["budget"]["dated"] <= 0:
+                plan["capped_classes"] += 1
+            elif ev["end"].year <= rc.MAX_YEAR:
+                ctx["budget"]["dated"] -= 1
+                fields = _class_fields(ev, course, ev["start"], ev["end"], recurrence="none", days_of_week=None,
+                                       repeat_until=None)
+                plan["classes"].append({"uid": uid, "fields": fields, "exceptions": {}})
+                plan["unknown_zone"] += ev["zone_unknown"]
             continue
 
         if course is None:

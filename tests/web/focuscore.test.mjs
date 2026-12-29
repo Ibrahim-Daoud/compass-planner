@@ -169,3 +169,9 @@ test('task picker: tasks with the same name are told apart by their due date', (
     'Call home',
   ]);
 });
+
+test('focus picker: work waiting to be marked goes after the work still ahead', () => {
+  const tasks = [{ id: 1, assessment_id: 7 }, { id: 2, assessment_id: null }, { id: 3, assessment_id: 8 }, { id: 4, assessment_id: 7 }];
+  assert.deepEqual(F.awaitingLast(tasks, new Set([7])).map((t) => t.id), [2, 3, 1, 4]);
+  assert.deepEqual(F.awaitingLast(tasks, new Set()).map((t) => t.id), [1, 2, 3, 4]);
+});

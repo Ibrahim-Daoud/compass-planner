@@ -7,6 +7,15 @@
 import { toast, confirmDialog } from './ui.js';
 import { store } from './store.js';
 
+/** The server names the field first ("weight: must be at most 100"). Turn that into a sentence; leave other text alone. */
+export function friendlyError(message) {
+  const found = /^([a-z][a-z_]*): (.+?)\.?$/.exec(message || '');
+  if (!found) return message;
+  const [, field, rest] = found;
+  const name = field.charAt(0).toUpperCase() + field.slice(1).replace(/_/g, ' ');
+  return `${name}${/^(must|is) /.test(rest) ? ' ' : ': '}${rest}.`;
+}
+
 export class ApiError extends Error {
   constructor(message, { status = 0, data = null, path = '' } = {}) {
     super(message);
@@ -71,7 +80,7 @@ export async function request(method, path, body, opts = {}) {
     try { data = JSON.parse(text); } catch { data = text; }
   }
   if (!res.ok) {
-    const msg = (data && typeof data === 'object' && data.error) ? data.error : `Request failed (${res.status}).`;
+    const msg = (data && typeof data === 'object' && data.error) ? friendlyError(data.error) : `Request failed (${res.status}).`;
     throw new ApiError(msg, { status: res.status, data, path: url });
   }
   return data;

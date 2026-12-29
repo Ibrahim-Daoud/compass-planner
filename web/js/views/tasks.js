@@ -11,7 +11,7 @@ import {
 } from '../ui.js';
 import { words, roleReason, filterChips } from '../rolekit.js';
 import * as D from '../dates.js';
-import { runningExamIds } from '../examkit.js';
+import { awaitingMarkIds, runningExamIds } from '../examkit.js';
 import {
   taskMeta, reasonsList, scorePill, completeTask, rememberNextTask, rescheduleTask, openTaskDialog, quickAdd,
   delegateTask, dropTask, deleteTask, checkButton, focusHref, TASK_STATUSES, isOpen,
@@ -171,6 +171,7 @@ export async function render(root, ctx) {
     const g = {
       overdue: { key: 'overdue', label: 'Past due', hint: 'Give each a realistic new day.', items: [] },
       stale: { key: 'stale', label: 'Planned on an earlier day', hint: 'These did not happen yet. That is fine; reschedule them.', items: [] },
+      unmarked: { key: 'unmarked', label: 'Not marked yet', hint: 'The date has passed. Mark it submitted or missed on Today.', items: [] },
       today: { key: 'today', label: 'Today', items: [] },
       tomorrow: { key: 'tomorrow', label: 'Tomorrow', items: [] },
       week: { key: 'week', label: 'Next 7 days', items: [] },
@@ -180,12 +181,14 @@ export async function render(root, ctx) {
     };
     const tomorrow = D.addDays(today, 1);
     const weekEnd = D.addDays(today, 7);
+    const unmarked = awaitingMarkIds(exams, now, store.courses({ includeArchived: true }));
     for (const t of list) {
       const open = isOpen(t);
       const due = t.due ? (t.due.length === 10 ? `${t.due}T23:59` : t.due) : null;
       const when = due ? D.datePart(due) : (t.planned_date || null);
       if (!open) g.closed.items.push(t);
       else if (running.has(t.assessment_id)) g.today.items.push(t); // nothing to reschedule during the exam
+      else if (unmarked.has(t.assessment_id)) g.unmarked.items.push(t);
       else if (due && due < now) g.overdue.items.push(t);
       else if (t.planned_date && t.planned_date < today) g.stale.items.push(t);
       else if (t.planned_date === today || when === today) g.today.items.push(t);

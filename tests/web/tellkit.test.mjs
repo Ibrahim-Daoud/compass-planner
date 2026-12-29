@@ -280,3 +280,14 @@ test('editFields: the prayer-relative time is left out when prayer times are not
   assert.equal(names({ courses: [], prayer: false }).includes('time_ref'), false);
   assert.equal(T.editFields('reschedule', { prayer: false }).some((f) => f.name === 'time_ref'), false);
 });
+
+test('the Tell box says what can be typed', () => {
+  for (const words of ["'add task read chapter 3 by Friday'", "'I finished problem set 6'", "'what should I do now'"]) {
+    assert.ok(T.TELL_EXAMPLES.includes(words), words);
+  }
+});
+
+test('hasWinVoiceTyping: Win + H is offered on Windows only', () => {
+  assert.equal(T.hasWinVoiceTyping('Win32'), true);
+  for (const platform of ['MacIntel', 'Linux x86_64', 'iPhone', '', undefined]) assert.equal(T.hasWinVoiceTyping(platform), false, String(platform));
+});

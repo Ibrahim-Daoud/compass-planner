@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { importAdded, importHeadline, importNotes, wizardImportMessage } from '../../web/js/icskit.js';
+import { coursesFromImport, importAdded, importHeadline, importNotes, suggestCourses, unmatchedText, wizardImportMessage } from '../../web/js/icskit.js';
 
 const result = (over = {}) => ({ created: 0, updated: 0, skipped: 0, unmatched: [], ...over });
 
@@ -66,6 +66,8 @@ test('what a repeating item did not bring in is said', () => {
     '2 new classes were also imported before as single deadlines. They are still there: delete them if you do not need them.']);
   assert.deepEqual(importNotes(result({ capped: 1 })), ['1 repeating series was too long to import completely.']);
   assert.deepEqual(importNotes(result({ capped: 2 })), ['2 repeating series were too long to import completely.']);
+  assert.deepEqual(importNotes(result({ capped_classes: 1 })),
+    ['1 class was over the limit of one import. Import the same file again to add it.']);
   assert.deepEqual(importNotes(result({ open_until: '2027-12-16' })), [
     'Repeating items with no end date were added up to 16 Dec 2027.']);
   assert.deepEqual(importNotes(result({ open_until: '' })), []);
@@ -81,4 +83,59 @@ test('times that could not be converted are pointed out', () => {
 test('items that are already past are counted', () => {
   assert.deepEqual(importNotes(result({ past: 1 })), ['1 imported item is already past.']);
   assert.deepEqual(importNotes(result({ past: 4 })), ['4 imported items are already past.']);
+});
+
+test('courses the file names are suggested once each, with the code and a title', () => {
+  const unmatched = ['LAW101 Contract Law - Lecture', 'LAW 101: Contract Law (Tutorial)', 'NURS-210 Clinical Practice',
+    'Jurisprudence seminar'].map((summary) => ({ summary }));
+  assert.deepEqual(suggestCourses(unmatched), [
+    { code: 'LAW101', title: 'Contract Law' },
+    { code: 'NURS-210', title: 'Clinical Practice' },
+    { code: 'Jurisprudence', title: '' },
+  ]);
+});
+
+test('a term before the code, or a section after it, is not part of the course', () => {
+  assert.deepEqual(suggestCourses([{ summary: 'FALL 2027 LAW101 Lecture' }]), [{ code: 'LAW101', title: '' }]);
+  assert.deepEqual(suggestCourses([{ summary: 'CS 101-01 Lecture' }]), [{ code: 'CS 101', title: '' }]);
+});
+
+test('a very long title is cut before it is searched', () => {
+  assert.deepEqual(suggestCourses([{ summary: `a${' '.repeat(100000)}b Lecture` }]), []);
+});
+
+test('weeks, rooms, terms and plain events are not taken for courses', () => {
+  const unmatched = ['Week 1', 'Room 214', 'Quiz 2', 'FALL 2027 enrolment', 'Dentist', 'Lecture 3']
+    .map((summary) => ({ summary }));
+  assert.deepEqual(suggestCourses(unmatched), []);
+  assert.deepEqual(suggestCourses(undefined), []);
+});
+
+test('an import offers an instructor the courses they teach, and nobody else a course of another kind', () => {
+  const unmatched = [{ summary: 'LAW101 Contract Law - Lecture' }, { summary: 'NURS 210 Seminar' }];
+  assert.deepEqual(coursesFromImport(unmatched, 'instructor', ['nurs 210']),
+    [{ code: 'LAW101', title: 'Contract Law', kind: 'teaching' }]);
+  assert.deepEqual(coursesFromImport(unmatched, 'student', ['nurs 210']), [{ code: 'LAW101', title: 'Contract Law' }]);
+  assert.deepEqual(coursesFromImport(unmatched, 'other', []), []);
+});
+
+test('unmatched items only point at Triage when the page shows', () => {
+  assert.equal(unmatchedText(2, { container: 'course', triage: true }),
+    '2 items could not be matched to a course. Pick a default course above and import again, or add them in Triage.');
+  assert.equal(unmatchedText(1, { container: 'project', triage: false }),
+    '1 item could not be matched to a project. Pick a default project above and import again.');
+  assert.equal(unmatchedText(1, { container: 'project', triage: false, none: true }),
+    '1 item could not be matched to a project. Add a project first, then import again.');
+});
+
+test('codes with one or two digits or in lower case are suggested too', () => {
+  const unmatched = ['CS 50 - Lecture', 'BIO5 Cell Biology', 'math101 Calculus', 'Hist 210: Modern History', 'QUIZ 10 LAW 7', 'cs 101 Midterm']
+    .map((summary) => ({ summary }));
+  assert.deepEqual(suggestCourses(unmatched).map((c) => c.code), ['CS 50', 'BIO5', 'math101', 'Hist 210', 'LAW 7', 'cs 101']);
+});
+
+test('numbered things that are not courses stay out, in any case', () => {
+  const unmatched = ['Week 10', 'week10', 'Room 214', 'QUIZ 10', 'HW 3', 'Chapter 12', 'Fall 2026', 'Oct 12 visit',
+    'meet 1030', 'room 214', 'Gala 2027', 'Dinner at 1900', 'Top 10 tips'].map((summary) => ({ summary }));
+  assert.deepEqual(suggestCourses(unmatched), []);
 });

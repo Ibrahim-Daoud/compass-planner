@@ -8,8 +8,9 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from app import dataops, db, icsio, moodle, seed
+from app import api, dataops, db, icsio, moodle, seed
 from tests import TEST_BASE
+from tests.support import damage_a_page
 from tests.test_api import ApiCase
 from tests.test_upgrade_v12 import load
 
@@ -20,6 +21,35 @@ def memory_db():
     conn = db.connect(":memory:")
     db.migrate(conn)
     return conn
+
+
+class DamagedDataTests(unittest.TestCase):
+    def test_the_page_is_told_until_a_good_copy_is_restored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "compass.db"
+            app = api.App(path, clock=lambda: NOW)
+            app.startup()
+            good = dataops.snapshot_bytes(path)
+            self.assertIs(app.damaged, False)
+            damage_a_page(path)
+            app.startup()
+            self.assertIs(app.damaged, True)
+            conn = app.connect()
+            try:
+                body = api.h_bootstrap(api.Request(app, "GET", "/api/bootstrap", {}, {}, b"", conn))
+                self.assertIs(body["data_damaged"], True)
+                self.assertIs(body["good_backup"], True)
+                self.assertEqual(body["backups_dir"], str(app.backups_dir))
+                saved = api.h_backup(api.Request(app, "POST", "/api/backup", {}, {}, b"", conn))
+                self.assertIs(saved["damaged"], True)
+                for copy in app.backups_dir.glob("compass-*.db"):
+                    copy.unlink()
+                body = api.h_bootstrap(api.Request(app, "GET", "/api/bootstrap", {}, {}, b"", conn))
+                self.assertIs(body["good_backup"], False)          # only damaged- copies: promise nothing
+                api.h_restore(api.Request(app, "POST", "/api/restore", {}, {}, good, conn))
+            finally:
+                conn.close()
+            self.assertIs(app.damaged, False)
 
 
 class ProfileSettingTests(unittest.TestCase):
@@ -166,10 +196,22 @@ class DataOpsTests(unittest.TestCase):
     def test_restore_refuses_junk_and_changes_nothing(self):
         for name, content in (("text", b"hello"), ("empty", b""), ("truncated", b"SQLite format 3\x00" + b"\x00" * 50)):
             with self.subTest(name):
-                with self.assertRaises(dataops.RestoreError):
+                with self.assertRaises(dataops.RestoreError) as ctx:
                     dataops.restore(self.db_path, self.backups, content, NOW)
+                self.assertNotIn("SQLite database", str(ctx.exception))      # said in the user's words
         self.assertEqual(self.count(), 1)
         self.assertFalse(self.backups.exists() and list(self.backups.glob("compass-*.db")))
+
+    def test_restore_over_a_data_file_too_damaged_to_copy_says_so(self):
+        backup = dataops.snapshot_bytes(self.db_path)
+        broken = b"not a database " * 100
+        for suffix in ("-wal", "-shm"):
+            Path(f"{self.db_path}{suffix}").unlink(missing_ok=True)
+        self.db_path.write_bytes(broken)
+        with self.assertRaises(dataops.RestoreError) as ctx:
+            dataops.restore(self.db_path, self.backups, backup, NOW)
+        self.assertIn("too damaged", str(ctx.exception))
+        self.assertEqual(self.db_path.read_bytes(), broken)
 
     def test_restore_refuses_another_sqlite_database(self):
         other = self.root / "other.db"

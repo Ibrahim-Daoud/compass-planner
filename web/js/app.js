@@ -363,7 +363,7 @@ async function quitCompass() {
   document.body.replaceChildren(h('main.closed',
     h('img', { src: '/img/logo-512.png', alt: '', width: 96, height: 96 }),
     h('h1', 'Compass is closed'),
-    h('p', 'You can close this tab. To open Compass again, use its shortcut on your desktop.')));
+    h('p', 'You can close this tab. To open Compass again, open it from the Start menu (on a Mac, from Applications).')));
 }
 
 function showShortcuts() {
@@ -432,6 +432,9 @@ async function bootstrap() {
       todayPayload: data.today && typeof data.today === 'object' ? { ...data.today, fetchedAt: Date.now() } : null,
       now: data.now || nowStr(),
       onboarding: data.onboarding ?? null,
+      backupsDir: data.backups_dir || '',
+      dataDamaged: data.data_damaged === true,
+      goodBackup: data.good_backup === true,
       bootError: null,
     });
     const serverTheme = data.settings && data.settings.theme;
@@ -476,6 +479,14 @@ async function boot() {
   // even when the Focus page is not open.
   import('./views/focus.js').then((m) => { m.resumeFocus(); initFocusChip(m); }).catch((err) => console.error('Focus resume failed', err));
   initUpdateBanner(sidebarEl).catch(() => {});
+  if (store.get('dataDamaged')) {
+    toast(store.get('goodBackup')
+      ? 'Compass found damage in its data file. Your older backups are kept: restore the newest one whose name does not start with damaged-. If Compass refuses it, try the one before. Anything added after it will not be in it.'
+      : 'Compass found damage in its data file, and there is no good copy in the backups folder. If you downloaded a backup earlier, restore that file.', {
+      tone: 'error', title: 'Your data file is damaged', timeout: 0,
+      action: { label: 'Restore', onClick: () => navigate('#/settings?section=data') },
+    });
+  }
   if (ok) startReminders();
   else {
     toast('Some data did not load. Pages will retry on their own.', {

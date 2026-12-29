@@ -1,6 +1,6 @@
 import time
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from app import icsio
 from tests.support import NOW, mk_assessment, mk_course, mk_data, mk_event, mk_settings, mk_task
@@ -737,6 +737,45 @@ class WeeklyClassTests(unittest.TestCase):
                 out = run(text)
                 self.assertEqual((out["classes"], len(out["creates"])), ([], 4))
 
+    def test_a_timetable_listed_date_by_date_is_classes_not_deadlines(self):
+        def single(uid, day, summary="ICSX 100 Lecture"):
+            return CRLF.join((f"UID:{uid}", f"SUMMARY:{summary}", f"DTSTART:202701{day}T090000", f"DTEND:202701{day}T100000"))
+
+        text = vevents(single("a@x", "04"), single("b@x", "11"), single("c@x", "18", "Moot court, ICSX 100"))
+        out = run(text)
+        self.assertEqual([(c["uid"], c["fields"]["recurrence"], c["fields"]["start"]) for c in out["classes"]],
+                         [("a@x", "none", "2027-01-04T09:00"), ("b@x", "none", "2027-01-11T09:00")])
+        self.assertEqual([c["uid"] for c in out["creates"]], ["c@x"])       # seen once: not taken for a class
+        again = run(text, classes=["a@x", "b@x"])
+        self.assertEqual((again["classes"], again["classes_kept"]), ([], 2))
+        lost = run(vevents(single("a@x", "04", "Tutorial"), single("b@x", "11", "Tutorial")))
+        self.assertEqual((lost["classes"], [u["uid"] for u in lost["unmatched"]]), ([], ["a@x"]))
+
+    def test_numbered_classes_listed_date_by_date_are_the_same_class(self):
+        def single(n, day):
+            return CRLF.join((f"UID:{n}@x", f"SUMMARY:ICSX 100 Lecture {n}", f"DTSTART:202701{day}T090000",
+                              f"DTEND:202701{day}T100000"))
+
+        out = run(vevents(single(1, "04"), single(2, "11")))
+        self.assertEqual((len(out["classes"]), out["creates"]), (2, []))
+
+    def test_deadlines_that_share_a_title_are_not_taken_for_classes(self):
+        for title in ("Essay deadline", "Submission", "Submit lab", "Problem sheet", "Reading response", "Coursework",
+                      "Essay draft", "Worksheet 3", "Test", "Class test", "Viva", "Hand in"):
+            with self.subTest(title):
+                text = vevents(*(CRLF.join((f"UID:{d}@x", f"SUMMARY:ICSX 100 {title}", f"DTSTART:202701{d}T090000",
+                                            f"DTEND:202701{d}T100000")) for d in ("04", "11")))
+                out = run(text)
+                self.assertEqual((out["classes"], len(out["creates"])), ([], 2))
+
+    def test_a_class_about_written_work_is_still_a_class(self):
+        for title in ("Essay workshop", "Problem sheet tutorial", "Testing lecture"):
+            with self.subTest(title):
+                text = vevents(*(CRLF.join((f"UID:{d}@x", f"SUMMARY:ICSX 100 {title}", f"DTSTART:202701{d}T090000",
+                                            f"DTEND:202701{d}T100000")) for d in ("04", "11")))
+                out = run(text)
+                self.assertEqual((len(out["classes"]), out["creates"]), (2, []))
+
     def test_a_class_of_no_course_is_listed_once(self):
         out = run(vevents(series(summary="Tutorial"), instance("20270111T090000", "20270112T090000", summary="Tutorial")))
         self.assertEqual((out["classes"], [u["uid"] for u in out["unmatched"]]), ([], ["r@x"]))
@@ -869,6 +908,19 @@ class HostileSeriesTests(unittest.TestCase):
         first = run(text)
         again = run(text, classes=[c["uid"] for c in first["classes"]])
         self.assertEqual((len(first["classes"]), again["classes"], again["capped"]), (icsio.MAX_FILE_ITEMS, [], 5))
+
+    def test_classes_listed_date_by_date_have_their_own_limit_and_a_second_import_adds_the_rest(self):
+        day = datetime(2027, 1, 11, 9)
+        events = [series(uid=f"d{i}@x", summary="ICSX 100 Lecture", rule="",
+                         start=f"{day + timedelta(days=i):%Y%m%dT%H%M%S}",
+                         end=f"{day + timedelta(days=i, hours=1):%Y%m%dT%H%M%S}")
+                  for i in range(icsio.MAX_FILE_CLASSES + 5)]
+        text = vevents(*events)
+        first = run(text)
+        self.assertEqual((len(first["classes"]), first["capped_classes"], first["capped"]),
+                         (icsio.MAX_FILE_CLASSES, 5, 0))
+        again = run(text, classes=[c["uid"] for c in first["classes"]])
+        self.assertEqual((len(again["classes"]), again["capped_classes"]), (5, 0))
 
     def test_an_over_long_fortnightly_class_adds_nothing_more_the_second_time(self):
         text = vevents(series(start="19700105T090000", end="19700105T100000", rule="FREQ=WEEKLY;INTERVAL=2;COUNT=300"))

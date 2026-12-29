@@ -562,8 +562,21 @@ class NotUnderstoodTests(RulesCase):
             result = self.parse(text)
             self.assertEqual(result["items"], [], text)
             self.assertIsNone(result["question"], text)
-        self.assertEqual(self.parse("blah blah")["reply"], rules.DIDNT_CATCH)
-        self.assertNotIn("!", rules.DIDNT_CATCH)
+        self.assertTrue(self.parse("blah blah")["reply"].startswith("I didn't catch that."))
+
+    def test_the_reply_says_what_can_be_said_with_a_course_of_your_own(self):
+        reply = self.parse("blah blah")["reply"]
+        for words in ("add a task", "deadline", "mark work done", "move it", "missed class", "what should I do now"):
+            self.assertIn(words, reply)
+        first = db.select_rows(self.conn, "courses")[0]["code"]
+        self.assertIn(f"'{first} quiz Monday at 1'", reply)
+        self.assertNotIn("!", reply)
+
+    def test_the_reply_without_courses_names_no_course(self):
+        self.conn.execute("UPDATE courses SET archived = 1")
+        reply = self.parse("blah blah")["reply"]
+        self.assertIn("'add task read chapter 3 by Friday'", reply)
+        self.assertNotIn("quiz Monday", reply)
 
     def test_the_good_clause_survives_a_bad_one(self):
         result = self.parse("I'm wiped. the weather is nice")

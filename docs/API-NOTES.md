@@ -56,7 +56,10 @@ the places where it interprets or extends the spec. All times are local wall tim
   people: [person...],
   today: <the /api/today payload for the current date>,
   now: "2026-10-18T09:00",
-  onboarding: { items: [{key, label, link, done, auto}], done_count, total, complete, dismissed } }
+  onboarding: { items: [{key, label, link, done, auto}], done_count, total, complete, dismissed },
+  backups_dir: "...\\Compass\\backups",
+  data_damaged: false,              // the last backup failed SQLite's check
+  good_backup: true }               // the folder holds a copy not named damaged-…
 ```
 
 `onboarding.items[].done` = saved flag OR derived from data (`auto: true`): weekly lecture/lab events exist,
@@ -64,7 +67,7 @@ assessments exist (for the `other` role, also any task with a due date), any cou
 manually or dismiss the card: `PATCH /api/settings {"onboarding": {"items": [{"key": "sleep_focus", "done": true}], "dismissed": false}}`
   (stored object is `{items: [{key, done}], dismissed}`: anything else sent is dropped, a different shape is a 400,
   labels and links are never stored. PATCH replaces the whole value, so send all items you want kept).
-`complete` is true when everything is done or `dismissed` is true. Links: `#/courses`, `#/triage`, `#/settings`, `#/club`.
+`complete` is true when everything is done or `dismissed` is true. Links: `#/courses`, `#/settings?section=data` (deadlines while there is no course, `#/triage` after), `#/triage`, `#/settings`, `#/club`.
 
 Settings returned: `wake_time sleep_time buffer_min max_planned_ratio block_min block_max meals prayer_blocks
 prayer_times prayer_city prayer_lat prayer_lon prayer_method prayer_asr class_days term_end weekly_targets reminder_leads review_day allowed_roots onboarding theme career assistant`.
@@ -190,7 +193,8 @@ kept but not counted; moving the class back counts them again). `unknown` means 
 
 Absence levels (limit L, absences a): `critical` when `a >= L`; `high` when `L >= 2` and `a >= min(0.75 L, L - 1)`;
 `medium` from `a >= 0.5 L`. At medium and high the reason reads like `"4 of 6 absences used (2 left)"`
-(critical keeps `"Absences at the limit (6/6)"`). Other levels: see SPEC 5, plus: an assessment with
+(critical keeps `"Absences at the limit (6/6)"`). A limit of 0 is
+"no absences allowed": one absence is `critical` (`"Absences over the limit (1/0)"`). Other levels: see SPEC 5, plus: an assessment with
 `status = "upcoming"` and `due` in the past makes the course at least `high`.
 
 ## GET /api/stats/week?start= (any date; normalised to its Sunday)
@@ -258,7 +262,8 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
 
 - `PUT /api/dayplans/<date>` partial upsert, returns the row `{date, academic_task_id, commitment_task_id, optional_task_id, mode, note, energy, reflection, created_at, updated_at}`.
   Also `GET /api/dayplans/<date>` (row or `null`) and `GET /api/dayplans?from=&to=`.
-- `PUT /api/attendance {event_id, date, status, note?}` upserts; the date must be a real occurrence of the event (else 400).
+- `PUT /api/attendance {event_id, date, status, note?}` upserts; the date must be a real occurrence of the event (else 400), unless a mark for that date already exists
+  (a class whose days changed keeps its marks, and they can be corrected).
   `DELETE /api/attendance?event_id=&date=` clears it. `GET /api/attendance?course_id=&event_id=&from=&to=` ->
   `[{id, event_id, date, status, note, course_id, title, kind}]`.
 - `POST /api/tasks/<id>/complete` -> the task row + `next_task` (new row or `null`). The done transition is one atomic
@@ -289,9 +294,9 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   `type` for assessments is the lead key: `exam`, `quiz`, `assignment` or `default`.
 - `GET /api/export.ics?scope=all|academic` -> `text/calendar`, attachment. UIDs are `compass-<kind>-<key>[-date]@compass.local`;
   the random `key` is made at the first export (table `export_keys`) and never reused after a delete. `POST /api/import/ics {text, course_id?}` ->
-  `{created, updated, skipped, unmatched: [{uid, summary, due}], own, cancelled, repeating, changed_instances, unknown_zone, past, classes, classes_kept, past_repeats, cancelled_kept, old_single, capped, open_until}`. `skipped` is the total; `own` (a
+  `{created, updated, skipped, unmatched: [{uid, summary, due}], own, cancelled, repeating, changed_instances, unknown_zone, past, classes, classes_kept, past_repeats, cancelled_kept, old_single, capped, capped_classes, open_until}`. `skipped` is the total; `own` (a
   Compass export) and `cancelled` (`STATUS:CANCELLED`) count some of them. A cancellation adds nothing and removes
-  nothing that an earlier import added. Weekly series are expanded (see "Weekly series in an import" below). Any other repeat (another `FREQ`, a weekly
+  nothing that an earlier import added. Weekly series are expanded (see "Weekly series in an import" below). A timetable that lists each class as its own event is read as classes too: timed events that do not read as work, with the same title (a meeting number after "Lecture", "Tutorial" and the like aside) on two dates or more, become one-off calendar events (`classes`), never assessments. Any other repeat (another `FREQ`, a weekly
   rule with `BYSETPOS` / `BYMONTH` / numbered days or a `DTSTART` that is not one of its `BYDAY` days, `RDATE`, or several `RECURRENCE-ID` instances with no series) becomes
   one assessment on its first date: `repeating` counts those and `changed_instances` the changed or cancelled dates that
   were left out. A time with a `TZID` is
@@ -299,7 +304,7 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   has none, or one that is not understood, the written time is kept and `unknown_zone` counts it. `past` counts the new
   items that are already over. A past exam, quiz or presentation gets no `Prepare:` task (a past assignment, lab report
   or project still gets `Finish:`); if the calendar later moves it ahead, the task is created then. Both screens that import (Settings and the setup wizard) word the answer with
-  `web/js/icskit.js`, so what was left out is always said. Each VEVENT that is not a weekly class becomes an assessment keyed by UID (a series: one a date); re-importing is a no-op;
+  `web/js/icskit.js`, so what was left out is always said. Each VEVENT that is not a class (weekly, or listed date by date; a title that reads as work to hand in or a test is not one) becomes an assessment keyed by UID (a series: one a date); re-importing is a no-op;
   a known UID updates only `title` / `due`, and only a field whose incoming value differs from the value seen at the
   **last import** (stored in the server-owned `import_title` / `import_due`), so a title or due date edited by hand
   survives a re-import unless the calendar itself changes that field. Skipped: no start (including a year outside
@@ -322,8 +327,8 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
     (`cancelled_kept`). `RANGE=THISANDFUTURE` instances are not applied (`changed_instances`).
   - No end: dated items stop at the `term_end` setting, or 26 weeks ahead when none is set or it ended before the series began;
     `open_until` is that date. A weekly class without an end has no `repeat_until`.
-  - Limits: 200 new dates a series and 500 a file from today on, 10,000 dates walked a series and 50,000 a file, 2,000 `EXDATE`
-    values an event. `capped` counts the series cut short.
+  - Limits: 200 new dates a series and 500 a file from today on (classes listed date by date have their own 2,000 a file), 10,000 dates walked a series and 50,000 a file, 2,000 `EXDATE`
+    values an event. `capped` counts the series cut short, `capped_classes` the single-dated classes left for the next import of the file.
 - `GET /api/resources/scan?course_id=` -> array `[{name, path, rel, ext, size, mtime, modified, is_guide}]` (course `folder_path`, depth 3, max 200, newest first).
 - `POST /api/open {path}` -> `{opened: <resolved path>}`. 400 for URLs, empty or **non-absolute** paths
   (`os.path.isabs`, checked before anything is resolved); 403 outside allowed roots (course folders + `allowed_roots`);
@@ -332,7 +337,8 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   `.pdf .doc .docx .ppt .pptx .xls .xlsx .csv .txt .md .html .htm .png .jpg .jpeg .gif .webp .svg .zip`
   (anything else, including no extension, is 403 "not programs or scripts"). Root, case, UNC and junction checks are
   unchanged (the path is resolved before comparing).
-- `POST /api/backup` -> `{path}`. `GET /api/health` -> `{ok: true, app: "compass", version}`, answered without opening the database.
+- `POST /api/backup` -> `{path, damaged}` (`damaged`: the data fails SQLite's `quick_check`; the copy is named
+  `damaged-…` and no good backup is pruned). `GET /api/health` -> `{ok: true, app: "compass", version}`, answered without opening the database.
 
 ## Tell Compass, step 1: validate, apply, undo, log
 
@@ -923,7 +929,7 @@ One fixed command: `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy B
 
 ## week_start setting
 
-`week_start` (0 = Sunday, 1 = Monday) is the first day of the week. New installs default to Monday; a database that already held settings keeps Sunday (migration 11). It drives `/api/stats/week`, `/api/reviews/<week_start>` (the date must be the configured start day), weekly nudges, "next week" phrases and the client's `dates.weekStart(day, start)`. `class_days` and `review_day` still use Sunday-based numbers.
+`week_start` (0 = Sunday, 1 = Monday, 6 = Saturday) is the first day of the week. New installs default to Monday; a database that already held settings keeps Sunday (migration 11). It drives `/api/stats/week`, `/api/reviews/<week_start>` (the date must be the configured start day), weekly nudges, "next week" phrases and the client's `dates.weekStart(day, start)`. `class_days` and `review_day` still use Sunday-based numbers.
 
 ## Security notes (hardening pass)
 
