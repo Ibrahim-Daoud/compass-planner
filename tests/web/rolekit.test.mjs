@@ -93,7 +93,7 @@ test('presets and steps per role', () => {
 
 test('changing the role switches modules on, never off', () => {
   const patch = rolePatch({ modules: { club: true } }, 'instructor');
-  assert.deepEqual(patch, { role: 'instructor', hidden_pages: ['triage', 'study'], modules: { club: true, career: false, research: true, prayer: false } });
+  assert.deepEqual(patch, { role: 'instructor', hidden_pages: ['triage', 'study'], modules: { club: true, career: false, research: true, prayer: false, work: false } });
   assert.equal(rolePatch({ modules: { research: true } }, 'other').modules.research, true);
 });
 

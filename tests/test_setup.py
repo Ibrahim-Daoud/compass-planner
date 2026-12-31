@@ -62,7 +62,7 @@ class ProfileSettingTests(unittest.TestCase):
         self.assertEqual((s["profile_name"], s["university"], s["student_id"], s["programme"], s["moodle_url"]),
                          ("", "", "", "", ""))
         self.assertIs(s["setup_done"], False)
-        self.assertEqual(s["modules"], {"club": False, "career": False, "research": False, "prayer": False})
+        self.assertEqual(s["modules"], {"club": False, "career": False, "research": False, "prayer": False, "work": False})
 
     def test_text_settings_are_trimmed_and_limited(self):
         s = db.set_settings(self.conn, {"profile_name": "  Sam   Lee ", "programme": "Year 2 Computer Science"})
@@ -86,7 +86,7 @@ class ProfileSettingTests(unittest.TestCase):
 
     def test_modules(self):
         s = db.set_settings(self.conn, {"modules": {"club": True}})
-        self.assertEqual(s["modules"], {"club": True, "career": False, "research": False, "prayer": False})
+        self.assertEqual(s["modules"], {"club": True, "career": False, "research": False, "prayer": False, "work": False})
         for bad in ({"club": "yes"}, {"gym": True}, [], "club"):
             with self.subTest(bad=bad):
                 with self.assertRaises(db.ValidationError):
@@ -425,7 +425,7 @@ class DataOpsTests(unittest.TestCase):
             self.assertTrue(dataops.adopt_existing(conn))
         s = db.get_settings(conn)
         self.assertIs(s["setup_done"], True)
-        self.assertTrue(all(s["modules"].values()))
+        self.assertEqual([k for k, on in s["modules"].items() if not on], ["work"])   # Work hours came later: stays off
         with conn:
             self.assertFalse(dataops.adopt_existing(conn))      # once stored, never again
         conn.close()

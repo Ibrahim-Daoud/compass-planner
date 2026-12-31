@@ -135,6 +135,34 @@ def _review_answers(value):
     return out
 
 
+MAX_PROJECTS = 40
+MAX_PROJECT_NAME = 60
+
+
+def _project_names(value):
+    """A workplace's own project names: trimmed, single-spaced, no repeats (case ignored)."""
+    if not isinstance(value, list):
+        raise ValidationError("must be a list of names")
+    out = {}
+    for v in value:
+        if not isinstance(v, str):
+            raise ValidationError("must be a list of names")
+        name = " ".join(v.split())
+        if len(name) > MAX_PROJECT_NAME:
+            raise ValidationError(f"a project name can be at most {MAX_PROJECT_NAME} characters")
+        if name:
+            out.setdefault(name.casefold(), name)
+    if len(out) > MAX_PROJECTS:
+        raise ValidationError(f"at most {MAX_PROJECTS} projects")
+    return list(out.values())
+
+
+def _limit_text(rec: dict, **limits) -> None:
+    for field, limit in limits.items():
+        if len(rec[field]) > limit:
+            raise ValidationError(f"{field}: is too long (max {limit} characters)")
+
+
 CATEGORIES = ("academic", "research", "club", "personal", "competition", "career", "opportunity")
 TASK_KINDS = ("study", "assignment", "exam_prep", "lab_report", "reading", "admin",
               "deliverable", "recovery", "planning", "exam_setting", "grading", "other")
@@ -220,6 +248,16 @@ def _finalize_assessment(rec: dict, now: datetime) -> dict:
 
 
 def _finalize_flashcard(rec: dict, now: datetime) -> dict:
+    return {}
+
+
+def _finalize_workplace(rec: dict, now: datetime) -> dict:
+    _limit_text(rec, name=80)
+    return {}
+
+
+def _finalize_work_session(rec: dict, now: datetime) -> dict:
+    _limit_text(rec, project=MAX_PROJECT_NAME, note=500)
     return {}
 
 
@@ -414,6 +452,38 @@ _table(Table("resources", (
     _T("path", required=True),
     _E("kind", ("folder", "guide", "file", "link"), default="file"),
 ), stamps=(), order="id"))
+
+# --- work hours (schema 16). Not collections: app/workhours.py holds the rules that generic CRUD would skip.
+_table(Table("workplaces", (
+    _T("name", required=True),
+    _R("weekly_limit", null=True, min=0.25, max=168),      # hours; NULL = no limit
+    _R("rate", null=True, min=0.01, max=1_000_000_000),    # per hour, in whatever money the user counts
+    _J("days_off", default=[], check=_days_of_week),       # days not worked: a warning, never a refusal
+    _J("projects", default=[], check=_project_names),
+    _B("archived"),
+), collection=False, order="name, id", finalize=_finalize_workplace))
+
+_table(Table("work_sessions", (
+    _I("workplace_id", required=True, ref="workplaces", on_delete="RESTRICT"),
+    _D("day", required=True),                              # the calendar day it started: it counts there
+    _DT("start", null=True),                               # NULL with end: only the hours were given
+    _DT("end", null=True),
+    _I("minutes", required=True, min=1, max=10080),        # time worked, breaks left out. This number is the truth
+    _I("break_min", default=0, min=0, max=10080),
+    _text("project"),                                      # by name, so removing a project keeps its history
+    _text("note"),
+    _T("import_key", null=True),                           # marks an imported record, so a second import skips it
+), collection=False, order="day, start, id", finalize=_finalize_work_session,
+    constraints=("UNIQUE(workplace_id, import_key)",),
+    indexes=("CREATE INDEX IF NOT EXISTS idx_work_sessions_day ON work_sessions(workplace_id, day)",)))
+
+_table(Table("work_timer", (
+    _I("slot", default=1),                                 # UNIQUE: there is one timer
+    _I("workplace_id", required=True, ref="workplaces", on_delete="RESTRICT"),
+    _text("project"),
+    _T("started_at", required=True),                       # local wall time with seconds
+    _J("breaks", default=[]),                              # [[from, to or null while it lasts]]
+), collection=False, constraints=("UNIQUE(slot)",)))
 
 COLLECTIONS = tuple(n for n, t in TABLES.items() if t.collection)
 
@@ -719,6 +789,15 @@ def _migration_15(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE events ADD COLUMN source_uid TEXT")
 
 
+def _migration_16(conn: sqlite3.Connection) -> None:
+    """Work hours: workplaces, their sessions and the one running timer. New, empty tables; nothing else changes.
+    Safe to run again, like the conditional column migrations."""
+    for name in ("workplaces", "work_sessions", "work_timer"):
+        conn.execute(create_table_sql(TABLES[name]).replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1))
+        for stmt in TABLES[name].indexes:
+            conn.execute(stmt)
+
+
 def _new_record(conn: sqlite3.Connection, table_name: str, row_id) -> None:
     """A row number may have belonged to a deleted record: whoever has it now must not inherit its export name."""
     for kind, name in EXPORT_KINDS:
@@ -747,6 +826,7 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (13, _migration_13),
     (14, _migration_14),
     (15, _migration_15),
+    (16, _migration_16),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
@@ -1309,9 +1389,9 @@ DEFAULT_ASSISTANT = {"enabled": True, "model": "qwen3:8b", "submit_on_pause": Fa
 #: Email updates (V3-DESIGN 4.4): reading classic Outlook is off until the user has signed in and turns it on.
 DEFAULT_EMAIL = {"enabled": False, "source": "outlook_classic", "days": 3}
 
-#: Optional parts of the app. ``club`` is the ``club`` category and view. All off: a new
+#: Optional parts of the app. ``club`` is the ``club`` category and view, ``work`` the Work hours view. All off: a new
 #: user sees the plain app (Today, Calendar, Courses, Tasks, Study, Review, Settings).
-DEFAULT_MODULES = {"club": False, "career": False, "research": False, "prayer": False}
+DEFAULT_MODULES = {"club": False, "career": False, "research": False, "prayer": False, "work": False}
 
 ROLES = ("student", "instructor", "other")
 #: Pages ``hidden_pages`` may name. Today, Calendar, Tasks and Settings always show.

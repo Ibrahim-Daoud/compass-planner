@@ -84,7 +84,7 @@ class MigrationFiveTests(unittest.TestCase):
         new_sql = {r[0]: r[1] for r in self.conn.execute("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
         for name, sql in old_sql.items():
             self.assertEqual(new_sql[name], sql, name)
-        self.assertEqual(self.tables(), sorted(old + ["event_exceptions", "notifications", "runway", "export_keys"]))
+        self.assertEqual(self.tables(), sorted(old + ["event_exceptions", "notifications", "runway", "export_keys", "workplaces", "work_sessions", "work_timer"]))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM event_exceptions").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(self.conn.execute("PRAGMA foreign_key_check").fetchall(), [])

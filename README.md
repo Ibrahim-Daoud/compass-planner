@@ -40,7 +40,7 @@ follow. A student is asked for:
 3. Your courses (or import a calendar file, .ics).
 4. Your timetable: the days and times each class meets.
 5. Your midterm and final dates, as far as you know them.
-6. Which extra pages you want (club, career, research, prayer times).
+6. Which extra pages you want (club, career, research, prayer times, work hours).
 7. Optional connections: your Moodle address, Windows notifications, start with Windows.
 
 If you teach, setup asks for the term and the courses you teach (or import your teaching timetable, .ics), and skips
@@ -69,7 +69,11 @@ one. Today also offers it from a week after the last day of term.
 - **Study tools.** Flashcards, study guides and a focus timer.
 - **Weekly review** with a few short questions.
 - **Optional sections** you can switch on in Settings: a club board for decisions and people, career goals, research
-  work, and prayer times.
+  work, prayer times, and work hours.
+- **Work hours** (optional). Add each job or role with its own projects and, if you like, a weekly hour limit, a pay
+  rate and the days you do not work there. Time it with a start and break timer or type past sessions in. See the week
+  against the limit, a monthly timesheet you can copy into a spreadsheet, and download a CSV file. Limits and days off
+  only warn: no hours are refused or dropped.
 - **Backups.** A copy is saved on every start (the newest 14 are kept). If the data file is found to be damaged, the
   copy is named `damaged-…`, the good copies are kept and Compass tells you. You can also download a backup file and restore
   from one in Settings.

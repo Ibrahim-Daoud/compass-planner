@@ -41,6 +41,7 @@ const MODULE_HINTS = {
   career: 'Certifications, applications and other study outside your degree.',
   research: 'Lab or research assistant work that repeats each week.',
   prayer: 'Prayer times kept free in your day. Set your location in Settings, under Meals and prayer.',
+  work: 'Log the hours you work at a job or role, with a timer and a monthly timesheet.',
 };
 
 /** Where another role needs different words from MODULE_HINTS. */

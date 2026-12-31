@@ -197,7 +197,7 @@ per area. Focus rings come from `:focus-visible` globally; do not remove outline
 Real `<button>`s for actions and `<a href>` for navigation; every icon-only button via `iconButton` (it sets
 `aria-label`); form controls through `field()`/`buildForm` (labels are wired). Toggle groups use `aria-pressed`.
 Toasts are in an `aria-live` region already. Dialogs are native `<dialog>` via `modal()`. Global shortcuts ignore
-typing in inputs and open dialogs: `g t/c/k/a/o/s/i/e/r/,`, `t` Tell Compass, `n` quick add, `f` focus, `?` help.
+typing in inputs and open dialogs: `g t/c/k/a/o/s/i/e/w/r/,`, `t` Tell Compass, `n` quick add, `f` focus, `?` help.
 
 ## Copy tone
 
@@ -409,3 +409,13 @@ forbids anything: the container's `kind` chooses behaviour.
 ## Touch screens (16 Dec 2026)
 
 The last block of `css/app.css` raises buttons, segmented controls and menu rows to finger size under `@media (pointer: coarse)` and sets `touch-action: manipulation` on links and buttons. Widths are left alone on purpose: the Today header (arrows, the minimum-day switch, New task) only just fits on one line at 375 px.
+
+## Work hours (`js/views/work.js`, `js/workkit.js`)
+
+Route `#/work`, optional (`modules.work`). The view draws what `GET /api/work` and the chosen workplace's sessions say:
+timer, add form, week, monthly timesheet, CSV and import. The running timer is kept by the server; the page counts on
+from `worked_sec` (`workkit.timerNow`), so a wrong device clock does not matter. Only the chosen workplace and the
+timer's half-typed note are kept in `localStorage` (`work.place`, `work.note`). All sums (week, month, limit, copy rows,
+summary text) are pure functions in `workkit.js`, tested in `tests/web/workkit.test.mjs`. Weeks follow the
+`week_start` setting.
+

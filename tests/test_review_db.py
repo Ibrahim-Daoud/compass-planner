@@ -97,7 +97,7 @@ class MigrationUpgradeTests(unittest.TestCase):
         conn = db.connect(":memory:")
         self.addCleanup(conn.close)
         self.assertEqual(db.migrate(conn), db.SCHEMA_VERSION)
-        self.assertEqual(db.SCHEMA_VERSION, 15)
+        self.assertEqual(db.SCHEMA_VERSION, 16)
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
 
     def test_import_columns_are_server_owned(self):

@@ -49,8 +49,8 @@ class MigrationFourTests(unittest.TestCase):
         self.addCleanup(self.conn.close)
 
     def test_version_four_is_current(self):
-        self.assertEqual(db.SCHEMA_VERSION, 15)
-        self.assertEqual([v for v, _ in db.MIGRATIONS][-1], 15)
+        self.assertEqual(db.SCHEMA_VERSION, 16)
+        self.assertEqual([v for v, _ in db.MIGRATIONS][-1], 16)
 
     def test_upgrading_a_v3_database_keeps_every_row(self):
         v3_database(self.conn)
@@ -68,7 +68,7 @@ class MigrationFourTests(unittest.TestCase):
         new_sql = {r[0]: r[1] for r in self.conn.execute("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
         for name, sql in old_sql.items():
             self.assertEqual(new_sql[name], sql, name)                              # old tables untouched
-        self.assertEqual(table_names(self.conn), sorted(old_tables + NEW_TABLES + ["event_exceptions", "notifications", "runway", "export_keys"]))
+        self.assertEqual(table_names(self.conn), sorted(old_tables + NEW_TABLES + ["event_exceptions", "notifications", "runway", "export_keys", "workplaces", "work_sessions", "work_timer"]))
         for name in NEW_TABLES:
             self.assertEqual(self.conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0], 0)
         self.assertEqual(self.conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")

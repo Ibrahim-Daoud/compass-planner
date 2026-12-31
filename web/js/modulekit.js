@@ -1,18 +1,18 @@
 // modulekit.js: which optional parts of Compass are switched on. Pure functions, no DOM.
-// Settings hold modules = { club, career, research, prayer } (all false for a new user). The Club module is the
-// `club` category and view.
+// Settings hold modules = { club, career, research, prayer, work } (all false for a new user). The Club module is the
+// `club` category and view; `work` is the Work hours view.
 
 /** Route name -> the module that has to be on for it to show. Other routes always show. */
-export const ROUTE_MODULE = { club: 'club', career: 'career' };
+export const ROUTE_MODULE = { club: 'club', career: 'career', work: 'work' };
 
 /** Task/event category -> the module that has to be on for it to be offered. */
 export const CATEGORY_MODULE = { club: 'club', career: 'career', research: 'research' };
 
-export const MODULE_LABELS = { club: 'Club', career: 'Career', research: 'Research', prayer: 'Prayer times' };
+export const MODULE_LABELS = { club: 'Club', career: 'Career', research: 'Research', prayer: 'Prayer times', work: 'Work hours' };
 
 export function modulesOf(settings) {
   const m = settings && typeof settings.modules === 'object' && settings.modules ? settings.modules : {};
-  return { club: !!m.club, career: !!m.career, research: !!m.research, prayer: !!m.prayer };
+  return { club: !!m.club, career: !!m.career, research: !!m.research, prayer: !!m.prayer, work: !!m.work };
 }
 
 export function moduleOn(settings, name) {

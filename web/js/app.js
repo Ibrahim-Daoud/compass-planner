@@ -32,6 +32,7 @@ export const ROUTES = [
   { name: 'focus', label: 'Focus', icon: 'timer', group: 'Academics', g: 'f' },
   { name: 'club', label: 'Club', icon: 'users', group: 'Commitments', g: 'i' },
   { name: 'career', label: 'Career', icon: 'briefcase', group: 'Commitments', g: 'e' },
+  { name: 'work', label: 'Work hours', icon: 'clock', group: 'Commitments', g: 'w' },
   { name: 'review', label: 'Weekly review', icon: 'review', group: 'Reflect', g: 'r' },
   { name: 'settings', label: 'Settings', icon: 'settings', group: null, g: ',' },
   { name: 'setup', label: 'Welcome', icon: 'compass', group: null, g: null },   // first-run wizard: not in the sidebar
@@ -336,6 +337,7 @@ const SHORTCUTS = [
   { keys: ['g', 's'], label: 'Go to Study' },
   { keys: ['g', 'i'], label: 'Go to Club' },
   { keys: ['g', 'e'], label: 'Go to Career' },
+  { keys: ['g', 'w'], label: 'Go to Work hours' },
   { keys: ['g', 'r'], label: 'Go to Weekly review' },
   { keys: ['g', ','], label: 'Go to Settings' },
   { keys: ['t'], label: 'Tell Compass (type or dictate a change)' },

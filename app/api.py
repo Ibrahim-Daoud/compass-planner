@@ -62,6 +62,8 @@ class App:
         self.shell = shell                # winnotify.Shell: the real one is set by server.py, tests inject a fake
         self.backups_dir = Path(backups_dir) if backups_dir else self.db_path.parent / "backups"
         self.clock = clock or rc.now_local
+        # With the seconds kept, for the work timer (``clock`` is truncated to the minute).
+        self.exact_clock = clock or (lambda: localtime.from_utc(localtime.now_utc()))
         self.port: int | None = None      # set by the server once bound
         self.moodle_client = None         # tests put a fake client factory here (see moodlesync.default_client)
         self.sync_inline = False          # tests run a Moodle check in the request instead of a thread
@@ -1367,4 +1369,4 @@ def h_restore(rq):
 
 
 # Route modules register themselves on import, so they come after everything they use.
-from app import api_teaching, api_terms  # noqa: E402,F401
+from app import api_teaching, api_terms, api_workhours  # noqa: E402,F401

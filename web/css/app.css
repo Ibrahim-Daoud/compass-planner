@@ -1302,3 +1302,18 @@ a, button, .btn, .segmented-btn { touch-action: manipulation; }
   .segmented-sm .segmented-btn { min-width: 36px; }
   .switch { min-height: 36px; }   /* the whole label toggles; rows of 20 px are easy to mis-tap */
 }
+
+/* Work hours */
+.progress-danger .progress-fill { background: var(--danger); }
+.work-clock { font-size: 40px; line-height: 1.1; font-weight: 600; }
+.work-total { font-size: var(--fs-xl, 24px); font-weight: 600; }
+.work-over { color: var(--danger); }
+.work-list { list-style: none; margin: 0; padding: 0; }
+.work-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4) var(--s-12); padding: var(--s-8) 0; border-top: 1px solid var(--border); }
+.work-when { min-width: 104px; }
+.work-end { margin-left: auto; }
+.work-main { flex: 1 1 140px; min-width: 0; display: flex; flex-direction: column; }
+.work-table th, .work-table td { padding: 8px; text-align: right; }
+.work-table th:first-child { text-align: left; white-space: nowrap; }
+.work-table .work-daynum { display: block; font-size: var(--fs-xs); color: var(--text-3); }
+.work-table td.work-outside { background: var(--surface-2); }

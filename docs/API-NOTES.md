@@ -972,3 +972,28 @@ static file is kept in memory until the file changes.
 The page's own files also carry `ETag` (weak: modified time and size) with `Cache-Control: no-cache`, and a request with a
 matching `If-None-Match` (a list or `*` counts) gets `304` with no body, so a reload downloads nothing that has not changed.
 API answers have no ETag. Tests: `tests/test_compression.py`.
+
+## Work hours (`app/workhours.py`, `app/api_workhours.py`)
+
+An optional section (`modules.work`, off by default). The routes work whether or not it is switched on, so switching it
+off never loses data.
+
+| Route | Body / query | Notes |
+|---|---|---|
+| `GET /api/work` | | `{workplaces: [... , sessions, minutes], timer}`. `timer` is null or `{workplace_id, project, started_at, paused, worked_sec, break_sec}` |
+| `POST /api/work/workplaces` | `name`, `projects[]`, `weekly_limit` (hours), `rate` (per hour), `days_off[]` (0 = Sunday) | only `name` is required |
+| `PATCH /api/work/workplaces/<id>` | any of the above, `archived` | 409 when archiving while its timer runs |
+| `DELETE /api/work/workplaces/<id>` | `?force=1` | 409 with the count and hours if it has sessions and `force` is not given |
+| `GET /api/work/workplaces/<id>/sessions` | | all of them |
+| `GET /api/work/workplaces/<id>/export.csv` | | every session, UTF-8 with BOM; text that would start a formula is prefixed `'` |
+| `POST /api/work/workplaces/<id>/import` | `{profile: {projects, rate}, entries: [{start, end, mins, project, note, breakMins, noTimes}]}` | `{added, skipped, empty, minutes, warning}`. All or nothing. Importing again adds nothing |
+| `POST /api/work/sessions` | `workplace_id`, `day`, then `start` + `end` (+ `break_min`) or `hours`; `project`, `note` | an end earlier than the start is the next day |
+| `PATCH /api/work/sessions/<id>` | the same, any part | stored minutes change only when the times, break or hours do |
+| `DELETE /api/work/sessions/<id>` | | returns `session`, which `POST /api/work/sessions/restore` takes to undo |
+| `POST /api/work/timer/start` | `workplace_id`, `project` | 409 if one is running |
+| `POST /api/work/timer/pause`, `.../resume` | | |
+| `POST /api/work/timer/stop` | `ended_at` (local `YYYY-MM-DDTHH:MM`, for a timer left running), `note` | breaks are not counted; during a break it ends where the break began. A refusal leaves the timer running |
+| `DELETE /api/work/timer` | | discard |
+
+Import dedupe: each entry is keyed by a hash of its fields plus how many identical entries came before it in the file,
+so two equal entries stay two sessions.

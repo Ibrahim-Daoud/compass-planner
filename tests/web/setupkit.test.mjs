@@ -18,8 +18,8 @@ test('profile: patch keys', () => {
 });
 
 test('modules: a new user has everything optional switched off', () => {
-  assert.deepEqual(modulesOf({}), { club: false, career: false, research: false, prayer: false });
-  assert.deepEqual(modulesOf({ modules: { club: true, nonsense: true } }), { club: true, career: false, research: false, prayer: false });
+  assert.deepEqual(modulesOf({}), { club: false, career: false, research: false, prayer: false, work: false });
+  assert.deepEqual(modulesOf({ modules: { club: true, nonsense: true } }), { club: true, career: false, research: false, prayer: false, work: false });
   assert.equal(moduleOn({ modules: { career: true } }, 'career'), true);
   assert.equal(moduleOn(undefined, 'career'), false);
 });

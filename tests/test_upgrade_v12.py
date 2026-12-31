@@ -26,9 +26,9 @@ def load(path, version):
 
 
 def dump(conn):
-    """Every row of every table, without the columns versions 14 and 15 add or the (empty) table 15 adds."""
-    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' "
-                                        "AND name <> 'export_keys' ORDER BY name")]
+    """Every row of every table, without the columns versions 14 and 15 add or the (empty) tables 15 and 16 add."""
+    names = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN "
+                                        "('export_keys', 'workplaces', 'work_sessions', 'work_timer') ORDER BY name")]
     out = {}
     for name in names:
         rows = [{k: r[k] for k in r.keys() if (name, k) not in (("courses", "term"), ("events", "source_uid"))}

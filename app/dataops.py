@@ -18,8 +18,11 @@ from urllib.parse import quote
 
 from app import db
 
-#: Tables a file must have to count as a Compass database.
-REQUIRED_TABLES = frozenset(set(db.TABLES) | {"settings", "meta"})
+#: Tables a file must have to count as a Compass database: those of schema version 1, checked before the file is
+#: upgraded. Written out, not read from ``db.TABLES``, so a table added later does not refuse every older backup.
+REQUIRED_TABLES = frozenset((
+    "courses", "events", "attendance", "assessments", "tasks", "day_plans", "focus_sessions", "people", "decisions",
+    "flashcards", "reviews", "opportunities", "resources", "settings", "meta"))
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
 
@@ -289,12 +292,12 @@ def restore(db_path, backups_dir, content: bytes, now: datetime) -> dict:
 
 def adopt_existing(conn: sqlite3.Connection) -> bool:
     """An install made before the setup wizard existed: it already holds the user's data, so do not run the wizard
-    and keep every optional module visible. Only acts when ``setup_done`` was never stored and courses exist."""
+    and keep every optional module it had visible (Work hours came later and stays off). Only acts when ``setup_done`` was never stored and courses exist."""
     stored = conn.execute("SELECT 1 FROM settings WHERE key = 'setup_done'").fetchone()
     if stored:
         return False
     if conn.execute("SELECT count(*) FROM courses").fetchone()[0] == 0:
         return False
     db.write_setting(conn, "setup_done", True)
-    db.write_setting(conn, "modules", {key: True for key in db.DEFAULT_MODULES})
+    db.write_setting(conn, "modules", {key: key != "work" for key in db.DEFAULT_MODULES})
     return True

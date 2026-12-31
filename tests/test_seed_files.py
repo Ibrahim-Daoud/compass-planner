@@ -56,7 +56,7 @@ class EmptyStartTests(unittest.TestCase):
         self.assertEqual((s["profile_name"], s["university"], s["moodle_url"], s["setup_done"]), ("", "", "", False))
         self.assertEqual(s["allowed_roots"], [])
         self.assertEqual(s["term_end"], "")
-        self.assertEqual(s["modules"], {"club": False, "career": False, "research": False, "prayer": False})
+        self.assertEqual(s["modules"], {"club": False, "career": False, "research": False, "prayer": False, "work": False})
         self.assertEqual(s["class_days"], [1, 2, 3, 4, 5])          # Monday to Friday (0 = Sunday)
         self.assertEqual(s["review_day"], 0)
         self.assertEqual((s["wake_time"], s["sleep_time"]), ("07:30", "23:30"))

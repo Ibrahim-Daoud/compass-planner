@@ -62,6 +62,16 @@ New setting `role`: `student` (default, and what every existing database gets), 
 - `events.source_uid TEXT` (NULL): the UID, or `UID#date`, of the weekly class series an `.ics` import made the event from, so the file can be imported again without a second copy. A column, declared in `TABLES` as read-only and added conditionally like migration 14; no index.
 - Compass 1.0.0 named records by row number. Those files are still recognised on import (every `@compass.local` UID is). A calendar that already holds such an export shows the same items a second time after importing a newer one.
 
+**Migration 16** (work hours, an optional section, `modules.work`):
+
+- `workplaces` (name, weekly limit in hours, pay rate, days off, project names, archived), `work_sessions` and
+  `work_timer` (at most one row). Declared in `TABLES` with `collection=False`: the rules live in `app/workhours.py` and
+  generic CRUD would skip them. `dataops.REQUIRED_TABLES` is now the written-out version 1 list, so older backups still
+  restore.
+- A session's `minutes` is the stored truth and `day` is the calendar day it started (not the logical day Today uses).
+  `project` is the name, not a link. `start` and `end` are NULL when only the hours were given.
+- A workplace with sessions is only deleted when asked a second time (`?force=1`); archiving keeps the hours.
+
 ## 4. Terms
 
 - `settings.term_end` stays the live end date (about 15 call sites read it). `term_name` and `term_start` describe the current term. `past_terms` is history: `[{name, start, end, closed_at}]`, newest first, at most 60.
