@@ -62,8 +62,13 @@ Windows, Ubuntu and macOS on every push and pull request.
 
 ## Notes
 
+- Uninstalling keeps the saved Moodle keys unless you answer Yes to the question about them (a silent uninstall keeps
+  them): another copy of Compass may use the same entries.
+- An upgrade empties the program's `_internal` folder before copying, so files of the old version do not stay. A folder
+  shared with another program is left as it is. A Start menu `Compass.lnk` that starts something else is not replaced.
 - The installer shows `LICENSE` from the repository root when that file exists.
-- The installer and uninstaller run `Compass.exe --quit` first so a running Compass does not block the file changes.
+- The installer and uninstaller run `Compass.exe --quit` first. If Compass is still running after that, they stop
+  without changing anything and say so (`--quit` itself exits 1 then).
 - The build is not code-signed, so Windows SmartScreen may warn on first run.
 
 ## macOS (beta)
@@ -102,11 +107,12 @@ The bundle identifier is `io.github.ibrahim-daoud.compass`. Changing it breaks s
   Compass writes or deletes the file and never calls `launchctl`, so a change counts from the next login.
 - Notifications are sent with `osascript`: macOS may list them under Script Editor, and a click does not open Compass.
 
-There is no uninstaller. Before deleting the app, remove the login item and the saved keys (the data stays):
+There is no uninstaller. Before deleting the app, remove the login item and the saved keys (the data stays; leave
+out `--forget-keys` to keep the keys for another copy of Compass):
 
 ```sh
 /Applications/Compass.app/Contents/MacOS/CompassServer --quit
-/Applications/Compass.app/Contents/MacOS/CompassServer --cleanup
+/Applications/Compass.app/Contents/MacOS/CompassServer --cleanup --forget-keys
 ```
 
 `--cleanup` also says it could not remove the Moodle link handler. That is expected: the link is part of the app and

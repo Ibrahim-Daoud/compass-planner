@@ -637,7 +637,7 @@ export async function render(root, ctx) {
       ].sort((a, b) => D.compareISO(a.sort, b.sort));
       return h('section.agenda-day', { 'aria-label': D.formatDate(d, 'long') },
         h('div', { class: ['agenda-day-head', d === today && 'is-today'] },
-          h('span', D.formatDate(d, 'long')),
+          h('h3.group-heading', D.formatDate(d, 'long')),
           d === today ? chip('Today', { tone: 'accent' }) : null,
           h('span.spacer'),
           iconButton('plus', `Add event on ${D.formatDate(d)}`, () => openEventDialog({ date: d, time: '09:00' }), { size: 'sm' })),

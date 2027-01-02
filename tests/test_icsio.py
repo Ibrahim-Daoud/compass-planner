@@ -2,8 +2,8 @@ import time
 import unittest
 from datetime import date, datetime, timedelta
 
-from app import icsio
-from tests.support import NOW, mk_assessment, mk_course, mk_data, mk_event, mk_settings, mk_task
+from app import icsio, localtime
+from tests.support import NOW, mk_assessment, mk_course, mk_data, mk_event, mk_settings, mk_task, us_eastern
 
 CRLF = "\r\n"
 
@@ -464,7 +464,7 @@ class ExportIdTests(unittest.TestCase):
                        assessments=[mk_assessment(5, 1)], courses=[mk_course(1)])
         data["export_keys"] = {"task": {3: "aaaa"}, "event": {12: "bbbb"}, "assessment": {5: "cccc"}}
         text = icsio.export_ics(data, NOW)
-        for uid in ("compass-task-aaaa", "compass-event-bbbb-20261020", "compass-assessment-cccc"):
+        for uid in ("compass-task-aaaa", "compass-event-bbbb", "compass-assessment-cccc"):
             self.assertIn(f"UID:{uid}@compass.local", logical_lines(text))
 
 
@@ -961,3 +961,200 @@ class CancelledEventTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def by_summary(text, summary):
+    return [b for b in components(text) if "SUMMARY:" + summary in b]
+
+
+def values(block, name):
+    return [line.split(":", 1)[1] for line in block if line.split(":", 1)[0].split(";")[0] == name]
+
+
+class ExportEdgeTests(unittest.TestCase):
+    """What a calendar program sees. The tests run at UTC+3."""
+
+    def export(self, **kw):
+        return icsio.export_ics(mk_data(courses=[mk_course(1, "ICSX 100")], **kw), NOW)
+
+    def weekly(self, **kw):
+        return mk_event(1, title="Class", kind="lecture", course_id=1, recurrence="weekly", days_of_week=[0],
+                        start="2026-10-18T10:00", end="2026-10-18T11:00", **kw)
+
+    def starts(self, text):
+        return sorted(values(b, "DTSTART")[0] for b in components(text))
+
+    def test_a_class_moved_past_the_end_of_term_is_exported(self):
+        event = self.weekly(exceptions={"2026-10-25": {"action": "move", "new_start": "2026-11-05T10:00",
+                                                       "new_end": "2026-11-05T11:00"}})
+        text = icsio.export_ics(mk_data(settings=mk_settings(term_end="2026-10-27"), courses=[mk_course(1)],
+                                        events=[event]), NOW)
+        self.assertEqual(self.starts(text), ["20261018T070000Z", "20261105T070000Z"])
+        self.assertIn("UID:compass-event-1-20261025@compass.local", logical_lines(text))
+
+    def test_a_class_moved_before_the_first_one_is_exported(self):
+        event = self.weekly(repeat_until="2026-10-25",
+                            exceptions={"2026-10-18": {"action": "move", "new_start": "2026-10-12T09:00",
+                                                       "new_end": "2026-10-12T10:00"}})
+        self.assertEqual(self.starts(self.export(events=[event])), ["20261012T060000Z", "20261025T070000Z"])
+
+    def test_a_cancelled_date_is_left_out(self):
+        event = self.weekly(repeat_until="2026-11-01", exceptions={"2026-10-25": {"action": "skip"}})
+        self.assertEqual(self.starts(self.export(events=[event])), ["20261018T070000Z", "20261101T070000Z"])
+
+    def test_a_one_off_event_keeps_its_uid_when_it_is_moved(self):
+        def uid(day):
+            event = mk_event(4, title="Talk", start=f"{day}T10:00", end=f"{day}T11:00")
+            return values(components(self.export(events=[event]))[0], "UID")[0]
+        self.assertEqual(uid("2026-10-20"), "compass-event-4@compass.local")
+        self.assertEqual(uid("2026-10-22"), uid("2026-10-20"))
+
+    def test_a_deadline_has_no_dtend(self):
+        """RFC 5545: DTEND, where given, is later than DTSTART."""
+        text = self.export(assessments=[mk_assessment(1, 1, type="assignment", title="Essay")],
+                           tasks=[mk_task(2, title="Read", due="2026-10-20T18:00")])
+        for block in components(text):
+            self.assertEqual(values(block, "DTEND"), [], block)
+
+    def test_an_exam_lasts_its_length(self):
+        text = self.export(assessments=[mk_assessment(1, 1, type="midterm", title="Mid", due="2026-10-25T13:00",
+                                                      duration_min=75)])
+        block, = by_summary(text, "Mid")
+        self.assertEqual((values(block, "DTSTART"), values(block, "DTEND")),
+                         (["20261025T100000Z"], ["20261025T111500Z"]))
+        self.assertIn("BEGIN:VALARM", block)
+
+    def test_an_exam_with_only_a_date_is_all_day_and_keeps_its_reminders(self):
+        text = self.export(assessments=[mk_assessment(1, 1, type="final", title="Fin", due="2026-10-25T23:59")])
+        block, = by_summary(text, "Fin")
+        self.assertIn("DTSTART;VALUE=DATE:20261025", block)
+        self.assertIn("DTEND;VALUE=DATE:20261026", block)
+        triggers = [line for line in block if line.startswith("TRIGGER")]
+        self.assertTrue(triggers)
+        for line in triggers:                                     # before the END of that day, not its midnight start
+            self.assertTrue(line.startswith("TRIGGER;RELATED=END:-PT"), line)
+
+    def test_a_postponed_exam_is_not_put_on_its_old_date(self):
+        exam = mk_assessment(1, 1, type="midterm", title="Mid", postponed=1)
+        tasks = [mk_task(2, title="Prepare: Mid", assessment_id=1, source="engine", kind="exam_prep", due=exam["due"]),
+                 mk_task(3, title="Mid: study 1", assessment_id=1, source="engine", kind="study",
+                         due="2026-10-20T23:59")]
+        summaries = [v for b in components(self.export(assessments=[exam], tasks=tasks)) for v in values(b, "SUMMARY")]
+        self.assertEqual(summaries, ["Task: Mid: study 1"])
+
+    def test_a_postponed_exam_does_not_hide_tasks_with_a_date_of_their_own(self):
+        exam = mk_assessment(1, 1, type="midterm", title="Mid", postponed=1)
+        tasks = [mk_task(2, title="Ask about the new date", assessment_id=1, due="2026-10-20T12:00"),
+                 mk_task(3, title="Prepare: Mid", assessment_id=1, source="engine", kind="exam_prep",
+                         due="2026-10-19T12:00")]                                     # moved by the user
+        summaries = sorted(v for b in components(self.export(assessments=[exam], tasks=tasks))
+                           for v in values(b, "SUMMARY"))
+        self.assertEqual(summaries, ["Task: Ask about the new date", "Task: Prepare: Mid"])
+
+    def test_the_task_made_for_an_assessment_is_not_a_second_entry(self):
+        quiz = mk_assessment(1, 1, title="Quiz A")
+        tasks = [mk_task(2, title="Prepare: Quiz A", assessment_id=1, source="engine", kind="exam_prep",
+                         due=quiz["due"]),
+                 mk_task(3, title="Revise early", assessment_id=1, source="engine", kind="exam_prep",
+                         due="2026-10-20T12:00"),                                     # moved: a date of its own
+                 mk_task(4, title="My own", assessment_id=1, due=quiz["due"])]
+        summaries = sorted(v for b in components(self.export(assessments=[quiz], tasks=tasks))
+                           for v in values(b, "SUMMARY"))
+        self.assertEqual(summaries, ["Quiz A", "Task: My own", "Task: Revise early"])
+
+    def test_all_day_events_of_one_and_several_days(self):
+        events = [mk_event(1, title="One", all_day=1, start="2026-10-20T00:00", end="2026-10-20T23:59"),
+                  mk_event(2, title="Three", all_day=1, start="2026-10-20T00:00", end="2026-10-22T23:59"),
+                  mk_event(3, title="Midnight", all_day=1, start="2026-10-20T00:00", end="2026-10-21T00:00")]
+        text = self.export(events=events)
+        for title, end in (("One", "20261021"), ("Three", "20261023"), ("Midnight", "20261021")):
+            self.assertIn("DTEND;VALUE=DATE:" + end, by_summary(text, title)[0], title)
+
+    def test_an_event_over_midnight(self):
+        event = mk_event(1, title="Night", start="2026-10-20T23:00", end="2026-10-21T01:30")
+        block, = components(self.export(events=[event]))
+        self.assertEqual((values(block, "DTSTART"), values(block, "DTEND")),
+                         (["20261020T200000Z"], ["20261020T223000Z"]))
+
+    def test_weekly_times_follow_daylight_saving(self):
+        event = mk_event(1, title="Class", kind="lecture", recurrence="weekly", days_of_week=[0],
+                         start="2026-10-25T10:00", end="2026-10-25T11:00", repeat_until="2026-11-08")
+        with localtime.pinned(us_eastern()):
+            self.assertEqual(self.starts(self.export(events=[event])),
+                             ["20261025T140000Z", "20261101T150000Z", "20261108T150000Z"])
+
+    def test_an_end_inside_the_skipped_hour_is_never_before_the_start(self):
+        event = mk_event(1, title="Gap", start="2026-03-08T01:50", end="2026-03-08T02:10")
+        with localtime.pinned(us_eastern()):
+            block, = components(self.export(events=[event]))
+        for end in values(block, "DTEND"):
+            self.assertGreater(end, values(block, "DTSTART")[0])
+
+    def test_control_characters_never_reach_the_file(self):
+        quiz = mk_assessment(1, 1, title="A\x00B\x0bC\x7f", notes="tab\there\x0c", uid="x\r\nBEGIN:VEVENT@y")
+        text = self.export(assessments=[quiz])
+        self.assertEqual(len(components(text)), 1)
+        self.assertIn("SUMMARY:ABC", logical_lines(text))
+        self.assertIn("UID:xBEGIN:VEVENT@y", logical_lines(text))
+        for line in physical_lines(text):
+            self.assertNotRegex(line, r"[\x00-\x08\x0a-\x1f\x7f]")
+        self.assertIn("tab\there", "".join(logical_lines(text)))
+
+    def test_arabic_and_emoji_fold_within_75_octets_and_come_back_whole(self):
+        title = ("مراجعة الاختبار النهائي، الفصل ٣؛ " * 6 + "\U0001F4DA" * 30).strip()
+        text = self.export(assessments=[mk_assessment(1, 1, title=title, notes=title + "\nسطر ثان")])
+        for line in physical_lines(text):
+            self.assertLessEqual(len(line.encode("utf-8")), 75)
+        event, = icsio.parse_ics(text)
+        self.assertEqual(event["summary"], title)
+        self.assertEqual(event["description"], title + "\nسطر ثان")
+
+
+class ReimportTests(unittest.TestCase):
+    """A Compass export read back."""
+
+    def setUp(self):
+        self.course = mk_course(1, "ICSX 100")
+        self.assessments = [
+            mk_assessment(1, 1, title="Quiz 2", due="2026-10-25T12:00", uid="1@lms.example"),
+            mk_assessment(2, 1, title="Final", type="final", due="2026-12-10T23:59", uid="2@lms.example"),
+            mk_assessment(3, 1, title="Midterm", type="midterm", due="2026-11-02T13:00", duration_min=75,
+                          uid="3@lms.example")]
+        self.text = icsio.export_ics(mk_data(courses=[self.course], assessments=self.assessments,
+                                             tasks=[mk_task(5, title="Mine", due="2026-10-21T10:00")]), NOW)
+
+    def test_into_a_fresh_database_keeps_times_and_adds_each_once(self):
+        first = icsio.plan_import(icsio.parse_ics(self.text), [self.course], {}, now=NOW)
+        self.assertEqual({a["uid"]: a["due"] for a in first["creates"]},
+                         {a["uid"]: a["due"] for a in self.assessments})
+        self.assertEqual((first["classes"], first["own"]), ([], 1))         # the task is Compass's own
+        here = {a["uid"]: {**a, "id": n, "import_title": a["title"], "import_due": a["due"]}
+                for n, a in enumerate(first["creates"], 1)}
+        again = icsio.plan_import(icsio.parse_ics(self.text), [self.course], here, now=NOW)
+        self.assertEqual((again["creates"], again["updates"], again["remembered"]), ([], [], []))
+
+    def test_exams_named_like_a_class_do_not_come_back_as_classes(self):
+        """An exam has a length in the file, as a class has, but no class of an export is read back."""
+        exams = [mk_assessment(n, 1, title=f"Practical {n}", type="midterm", due=f"2026-11-0{n}T10:00", duration_min=20,
+                               uid=f"{n}@lms.example") for n in (1, 8)]
+        text = icsio.export_ics(mk_data(courses=[self.course], assessments=exams), NOW)
+        plan = icsio.plan_import(icsio.parse_ics(text), [self.course], {}, self.course["id"], now=NOW)
+        self.assertEqual(([a["due"] for a in plan["creates"]], plan["classes"]),
+                         (["2026-11-01T10:00", "2026-11-08T10:00"], []))
+
+    def test_an_export_does_not_count_as_what_the_source_calendar_last_said(self):
+        """Else the next import from the source takes back what the user had changed by hand."""
+        edited = {**self.assessments[0], "title": "Quiz 2 (chapter 3)", "due": "2026-10-26T12:00",
+                  "import_title": "Quiz 2", "import_due": "2026-10-25T12:00"}
+        text = icsio.export_ics(mk_data(courses=[self.course], assessments=[edited]), NOW)
+        plan = icsio.plan_import(icsio.parse_ics(text), [self.course], {edited["uid"]: edited}, now=NOW)
+        self.assertEqual((plan["updates"], plan["remembered"]), ([], []))
+
+    def test_the_same_export_imported_again_leaves_a_later_edit_alone(self):
+        first = icsio.plan_import(icsio.parse_ics(self.text), [self.course], {}, now=NOW)
+        here = {a["uid"]: {**a, "id": n, "import_title": a["title"], "import_due": a["due"]}
+                for n, a in enumerate(first["creates"], 1)}
+        here["1@lms.example"].update(title="Quiz 2 (chapter 3)", due="2026-10-26T12:00")
+        again = icsio.plan_import(icsio.parse_ics(self.text), [self.course], here, now=NOW)
+        self.assertEqual((again["creates"], again["updates"], again["remembered"]), ([], [], []))
+        self.assertEqual(again["own"], 4)                 # three assessments already here, one task

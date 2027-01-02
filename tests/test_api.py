@@ -625,6 +625,17 @@ class IcsApiTests(ApiCase):
         self.assertIn("compass-event-", body)          # the tentative workshop is in scope=all
         self.rejects(self.get("/api/export.ics?scope=nope"), 400, "scope")
 
+    def test_export_names_stay_and_importing_it_back_adds_nothing(self):
+        def uids():
+            status, body, _ = self.get("/api/export.ics")
+            self.assertEqual(status, 200)
+            return body, [line for line in body.split("\r\n") if line.startswith("UID:")]
+        text, first = uids()
+        self.assertTrue(first)
+        self.assertEqual(uids()[1], first)          # the names are kept in the database, not made anew
+        tally = self.ok(self.post("/api/import/ics", {"text": text}))
+        self.assertEqual((tally["created"], tally["updated"]), (0, 0))
+
 
 class SecurityTests(ApiCase):
     def test_write_without_header_is_rejected(self):

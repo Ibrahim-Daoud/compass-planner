@@ -286,7 +286,7 @@ class CleanupTests(HomeCase):
         shell, credentials = self.shell(), Credentials()
         shell.create_startup()
         with mock.patch.object(macos.paths, "frozen", return_value=False):
-            done = cleanup.run(shell, credentials, macos.links, exe=SERVER)
+            done = cleanup.run(shell, credentials, macos.links, exe=SERVER, forget_keys=True)
         self.assertFalse(self.plist.exists())
         self.assertEqual(credentials.deleted, list(cleanup.CREDENTIAL_TARGETS))
         self.assertIn("removed: Startup shortcut", done)

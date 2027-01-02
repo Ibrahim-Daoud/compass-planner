@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fmtMinutes, decimalHours, clockText, weekView, limitState, monthTable, shiftMonth, weeklySummary, dayOffWarning,
-  timerNow, parseProjects,
+  timerNow, parseProjects, endsAtBreak, noteFor,
+  importText, keptEndDate,
 } from '../../web/js/workkit.js';
 import { routeVisible, modulesOf, MODULE_LABELS } from '../../web/js/modulekit.js';
 
@@ -45,7 +46,7 @@ test('work: the month table leaves neighbouring days blank and counts the limit 
   assert.deepEqual(first.cells.map((c) => c.minutes), [150, 0, 0, 100, 0, 0, 0]);
   assert.equal(first.minutes, 250);
   assert.equal(first.amount, 50);
-  assert.equal(first.copy, '2.5\t\t\t1.67\t\t\t');
+  assert.equal(first.copy, '2.5\t\t\t1.6667\t\t\t');
   assert.deepEqual(last.cells.map((c) => c.inMonth), [true, true, false, false, false, false, false]);
   assert.equal(last.copy, '\t0.75\t\t\t\t\t');
   assert.equal(t.minutes, 295);
@@ -92,4 +93,72 @@ test('work: an optional section, off until switched on', () => {
   assert.equal(MODULE_LABELS.work, 'Work hours');
   assert.equal(routeVisible('work', {}), false);
   assert.equal(routeVisible('work', { modules: { work: true } }), true);
+});
+
+test('work: "where the break began" is said only when the end was moved there', () => {
+  const end = '2026-11-03T11:00';
+  assert.equal(endsAtBreak(true, undefined, end), true);
+  assert.equal(endsAtBreak(true, '2026-11-03T15:00', end), true);
+  assert.equal(endsAtBreak(true, end, end), false);
+  assert.equal(endsAtBreak(true, '2026-11-03T10:30', '2026-11-03T10:30'), false);
+  assert.equal(endsAtBreak(false, undefined, end), false);
+});
+
+test('work: the daily values copied for a timesheet add up to the totals on the page', () => {
+  const sum = (row) => row.copy.split('\t').reduce((n, v) => n + Number(v), 0);
+  for (let minutes = 1; minutes <= 180; minutes += 1) {
+    const list = Array.from({ length: 31 }, (_, i) => s(i, `2026-12-${String(i + 1).padStart(2, '0')}`, minutes));
+    const t = monthTable(list, '2026-12', 1);
+    for (const row of t.rows) assert.equal(sum(row).toFixed(2), decimalHours(row.minutes), `${minutes} min, week ${row.n}`);
+    assert.equal(t.rows.reduce((n, row) => n + sum(row), 0).toFixed(2), decimalHours(t.minutes), `${minutes} min, month`);
+  }
+  // Exactly 15 hours must not paste as 15.01, over a 15 hour limit.
+  const three = monthTable([s(1, '2026-12-07', 310), s(2, '2026-12-08', 310), s(3, '2026-12-09', 280)], '2026-12', 1, { limit: 15 });
+  assert.equal(three.rows[1].over, false);
+  assert.equal(sum(three.rows[1]).toFixed(2), '15.00');
+});
+
+test('work: the week over the new year is one week, split between two months', () => {
+  const list = [s(1, '2026-12-27', 60), s(2, '2026-12-28', 60), s(3, '2026-12-31', 120, 'Pump rig', '2026-12-31T23:00'),
+    s(4, '2027-01-01', 180), s(5, '2027-01-02', 60), s(6, '2027-01-03', 30)];
+  const sunday = weekView(list, '2027-01-01', 0);
+  assert.deepEqual([sunday.start, sunday.end, sunday.minutes], ['2026-12-27', '2027-01-02', 480]);
+  const monday = weekView(list, '2026-12-31', 1);
+  assert.deepEqual([monday.start, monday.end, monday.minutes], ['2026-12-28', '2027-01-03', 450]);
+  for (const [start, december, january] of [[0, 240, 240], [1, 180, 270]]) {
+    const last = monthTable(list, '2026-12', start, { limit: 5 }).rows.at(-1);
+    const first = monthTable(list, '2027-01', start, { limit: 5 }).rows[0];
+    assert.deepEqual([last.minutes, first.minutes, last.over, first.over], [december, january, true, true]);
+    assert.deepEqual(last.cells.map((c) => c.date), first.cells.map((c) => c.date));
+  }
+});
+
+test('work: a half typed note belongs to its own timer', () => {
+  const saved = { at: '2026-11-03T09:00:00', text: 'Bled the line' };
+  assert.equal(noteFor(saved, '2026-11-03T09:00:00'), 'Bled the line');
+  assert.equal(noteFor(saved, '2026-11-04T09:00:00'), '');       // that timer was stopped on another device
+  assert.equal(noteFor(null, '2026-11-04T09:00:00'), '');
+  assert.equal(noteFor('typed in 1.1.0', '2026-11-04T09:00:00'), 'typed in 1.1.0');
+});
+
+test('work: what an import says', () => {
+  const out = { added: 2, minutes: 90, skipped: 0, empty: 0 };
+  assert.equal(importText(out, 'Harbor Lab'), 'Imported 2 sessions (1h 30m) into Harbor Lab.');
+  assert.equal(importText({ added: 1, minutes: 60, skipped: 3, empty: 2 }, 'Harbor Lab'),
+    'Imported 1 session (1h 00m) into Harbor Lab. 3 already here. Left out 2 with no time.');
+  assert.equal(importText({ added: 0, minutes: 0, skipped: 3, empty: 0 }, 'Harbor Lab'),
+    'Nothing new to import into Harbor Lab. 3 already here.');
+});
+
+test('work: the edit form says when a session keeps an end date it has no field for', () => {
+  const over = (start, end) => keptEndDate({ start, end });
+  assert.equal(over(null, null), '');
+  assert.equal(over('2026-11-02T22:00', '2026-11-03T02:00'), '');
+  assert.equal(over('2026-11-02T09:00', '2026-11-03T09:00'), 'It ends the next day, and that is kept.');
+  assert.equal(over('2026-11-02T09:00', '2026-11-04T08:00'), 'It ends 2 days after the date, and that is kept.');
+});
+
+test('work: an import says how many deleted sessions it left out', () => {
+  assert.equal(importText({ added: 0, skipped: 2, deleted: 1, empty: 0, minutes: 0 }, 'Harbor Lab'),
+    'Nothing new to import into Harbor Lab. 2 already here. Left out 1 you had deleted.');
 });

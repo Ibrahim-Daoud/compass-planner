@@ -59,7 +59,7 @@ the places where it interprets or extends the spec. All times are local wall tim
   onboarding: { items: [{key, label, link, done, auto}], done_count, total, complete, dismissed },
   backups_dir: "...\\Compass\\backups",
   data_damaged: false,              // the last backup failed SQLite's check
-  good_backup: true }               // the folder holds a copy not named damaged-…
+  good_backup: true }               // the folder holds a copy not named damaged-… or empty-…
 ```
 
 `onboarding.items[].done` = saved flag OR derived from data (`auto: true`): weekly lecture/lab events exist,
@@ -292,8 +292,9 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   falls back to `default`.
   Use `key` to avoid notifying twice. Required classes -> `attendance`, other confirmed events -> `event`.
   `type` for assessments is the lead key: `exam`, `quiz`, `assignment` or `default`.
-- `GET /api/export.ics?scope=all|academic` -> `text/calendar`, attachment. UIDs are `compass-<kind>-<key>[-date]@compass.local`;
-  the random `key` is made at the first export (table `export_keys`) and never reused after a delete. `POST /api/import/ics {text, course_id?}` ->
+- `GET /api/export.ics?scope=all|academic` -> `text/calendar`, attachment. UIDs are `compass-<kind>-<key>[-date]@compass.local` (the date only on a weekly event, so a one-off event that is moved stays the same one);
+  the random `key` is made at the first export (table `export_keys`) and never reused after a delete. Deadlines have no `DTEND`; an exam lasts `duration_min` (or the default), and one with only a date is all day. A postponed assessment and its
+  "Prepare/Finish" task are left out, and so is that task while it has the same date as the assessment (study sessions stay). Importing a Compass export leaves an assessment that is already here as it is (counted in `own`). `POST /api/import/ics {text, course_id?}` ->
   `{created, updated, skipped, unmatched: [{uid, summary, due}], own, cancelled, repeating, changed_instances, unknown_zone, past, classes, classes_kept, past_repeats, cancelled_kept, old_single, capped, capped_classes, open_until}`. `skipped` is the total; `own` (a
   Compass export) and `cancelled` (`STATUS:CANCELLED`) count some of them. A cancellation adds nothing and removes
   nothing that an earlier import added. Weekly series are expanded (see "Weekly series in an import" below). A timetable that lists each class as its own event is read as classes too: timed events that do not read as work, with the same title (a meeting number after "Lecture", "Tutorial" and the like aside) on two dates or more, become one-off calendar events (`classes`), never assessments. Any other repeat (another `FREQ`, a weekly
@@ -338,7 +339,8 @@ recreated by later edits. Find the task with `GET /api/tasks?assessment_id=<id>`
   (anything else, including no extension, is 403 "not programs or scripts"). Root, case, UNC and junction checks are
   unchanged (the path is resolved before comparing).
 - `POST /api/backup` -> `{path, damaged}` (`damaged`: the data fails SQLite's `quick_check`; the copy is named
-  `damaged-…` and no good backup is pruned). `GET /api/health` -> `{ok: true, app: "compass", version}`, answered without opening the database.
+  `damaged-…` and no good backup is pruned; a copy of a database with nothing in it is named `empty-…`, only
+  the newest 3 are kept, and it never pushes a good one out). `GET /api/health` -> `{ok: true, app: "compass", version}`, answered without opening the database.
 
 ## Tell Compass, step 1: validate, apply, undo, log
 
@@ -958,8 +960,9 @@ One fixed command: `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy B
   local programs). The data folder is per user, so the secret keeps the other user from impersonating Compass, but not
   from using the API. A full cookie or token layer for every route is out of scope for now; do not run Compass on a
   shared Windows session you do not trust.
-- **Uninstall.** `Compass.exe --cleanup` (run by the installer) removes the moodlemobile handler, the shortcuts, the
-  StartupApproved value and the saved credentials; the data folder is kept.
+- **Uninstall.** `Compass.exe --cleanup` (run by the installer) removes the moodlemobile handler, the shortcuts and the
+  StartupApproved value; the data folder is kept. The saved credentials are removed only by `--cleanup --forget-keys`
+  (the uninstaller asks, default No), because another copy of Compass reads the same entries.
 
 
 ## Static files and compression (16 Dec 2026)
@@ -985,15 +988,17 @@ off never loses data.
 | `PATCH /api/work/workplaces/<id>` | any of the above, `archived` | 409 when archiving while its timer runs |
 | `DELETE /api/work/workplaces/<id>` | `?force=1` | 409 with the count and hours if it has sessions and `force` is not given |
 | `GET /api/work/workplaces/<id>/sessions` | | all of them |
-| `GET /api/work/workplaces/<id>/export.csv` | | every session, UTF-8 with BOM; text that would start a formula is prefixed `'` |
-| `POST /api/work/workplaces/<id>/import` | `{profile: {projects, rate}, entries: [{start, end, mins, project, note, breakMins, noTimes}]}` | `{added, skipped, empty, minutes, warning}`. All or nothing. Importing again adds nothing |
+| `GET /api/work/workplaces/<id>/export.csv` | | every session, UTF-8 with BOM, hours with 4 decimals; text that would start a formula is prefixed `'` |
+| `POST /api/work/workplaces/<id>/import` | `{profile: {projects, rate}, entries: [{start, end, mins, project, note, breakMins, noTimes}]}` | `{added, skipped, deleted, empty, minutes, warning}`. All or nothing. Importing again adds nothing, and `deleted` counts the entries left out because their session was deleted |
 | `POST /api/work/sessions` | `workplace_id`, `day`, then `start` + `end` (+ `break_min`) or `hours`; `project`, `note` | an end earlier than the start is the next day |
-| `PATCH /api/work/sessions/<id>` | the same, any part | stored minutes change only when the times, break or hours do |
+| `PATCH /api/work/sessions/<id>` | the same, any part | stored minutes change only when the times, break or hours do. A new break alone adds or takes the difference from the stored minutes; they are not worked out again from the times. A session of a day or longer keeps its end date when its start or end changes; more than a day of minutes that the stored start and end do not account for is never worked out again from them: a change of start, end or break is refused (clear both and send `hours`) |
 | `DELETE /api/work/sessions/<id>` | | returns `session`, which `POST /api/work/sessions/restore` takes to undo |
 | `POST /api/work/timer/start` | `workplace_id`, `project` | 409 if one is running |
 | `POST /api/work/timer/pause`, `.../resume` | | |
-| `POST /api/work/timer/stop` | `ended_at` (local `YYYY-MM-DDTHH:MM`, for a timer left running), `note` | breaks are not counted; during a break it ends where the break began. A refusal leaves the timer running |
-| `DELETE /api/work/timer` | | discard |
+| `POST /api/work/timer/stop` | `ended_at` (local `YYYY-MM-DDTHH:MM`, for a timer left running), `note`, `started_at` (optional: refused if the running timer is a different one) | breaks are not counted; during a break it ends where the break began. A refusal leaves the timer running. The timer's stamps (`started_at`, breaks) carry their UTC offset, so a clock or time-zone change does not alter the time worked; stamps from 1.1.0 have none and are read as local. `start` and `end` of the saved session are wall times of the zone it is stopped in, `day` is the date where it started; both times are left empty if they would read backwards (the clock went back) or fall on another start day |
+| `DELETE /api/work/timer` | `?started_at=` (optional, as for stop) | discard |
 
 Import dedupe: each entry is keyed by a hash of its fields plus how many identical entries came before it in the file,
 so two equal entries stay two sessions.
+Deleting an imported session leaves a `meta` row `work-deleted:<workplace id>:<key>`; Undo (restore) removes it, and
+removing the workplace removes all of its rows. Sessions deleted under 1.1.0 left no such row.

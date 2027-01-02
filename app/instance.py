@@ -34,6 +34,8 @@ FIRST_PORT = 8765
 LAST_PORT = 8775
 PORT_RANGE = range(FIRST_PORT, LAST_PORT + 1)
 ERROR_ALREADY_EXISTS = 183
+ERROR_ACCESS_DENIED = 5
+SYNCHRONIZE = 0x00100000
 
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -73,6 +75,26 @@ def acquire(name: str = MUTEX_NAME) -> Mutex:
         return Mutex(True, handle)
     except (OSError, AttributeError, ValueError):
         return Mutex(True)
+
+
+def held(name: str = MUTEX_NAME) -> bool:
+    """True while some program holds the one-instance name, so Compass has not ended even if its port has closed.
+    Only looks (``acquire`` would take the name for a moment). Always False where there is no named mutex."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel32.OpenMutexW.restype = wintypes.HANDLE
+        handle = kernel32.OpenMutexW(SYNCHRONIZE, False, name)
+        if not handle:
+            return ctypes.get_last_error() == ERROR_ACCESS_DENIED      # there, but not ours to open
+        kernel32.CloseHandle(handle)
+        return True
+    except (OSError, AttributeError, ValueError):
+        return False
 
 
 def _valid_secret(text: str) -> bool:

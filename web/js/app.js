@@ -483,7 +483,7 @@ async function boot() {
   initUpdateBanner(sidebarEl).catch(() => {});
   if (store.get('dataDamaged')) {
     toast(store.get('goodBackup')
-      ? 'Compass found damage in its data file. Your older backups are kept: restore the newest one whose name does not start with damaged-. If Compass refuses it, try the one before. Anything added after it will not be in it.'
+      ? 'Compass found damage in its data file. Your older backups are kept: restore the newest one whose name does not start with damaged- or empty-. If Compass refuses it, try the one before. Anything added after it will not be in it.'
       : 'Compass found damage in its data file, and there is no good copy in the backups folder. If you downloaded a backup earlier, restore that file.', {
       tone: 'error', title: 'Your data file is damaged', timeout: 0,
       action: { label: 'Restore', onClick: () => navigate('#/settings?section=data') },

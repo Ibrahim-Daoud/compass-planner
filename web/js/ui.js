@@ -364,12 +364,12 @@ export function kbd(text) {
 // Toasts (aria-live region)
 // ---------------------------------------------------------------------------
 
+// A modal dialog makes the rest of the page inert, so while one is open the toasts live inside the topmost one.
 function toastRegion() {
   let region = document.getElementById('toasts');
-  if (!region) {
-    region = h('div#toasts.toasts', { 'aria-live': 'polite', 'aria-relevant': 'additions' });
-    document.body.append(region);
-  }
+  if (!region) region = h('div#toasts.toasts', { 'aria-live': 'polite', 'aria-relevant': 'additions' });
+  const host = [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  if (region.parentNode !== host) host.append(region);
   return region;
 }
 
@@ -388,13 +388,14 @@ export function toast(message, opts = {}) {
     el.classList.add('toast-leave');
     setTimeout(() => el.remove(), 180);
   };
+  const act = action ? h('button.btn.btn-quiet.btn-sm', {
+    type: 'button',
+    onClick: () => { close(); action.onClick(); },
+  }, action.label) : null;
   const el = h('div', { class: ['toast', `toast-${tone}`], role: tone === 'error' ? 'alert' : 'status' },
     h('span.toast-icon', icon(iconName)),
     h('div.toast-body', title ? h('strong.toast-title', title) : null, h('span', message)),
-    action ? h('button.btn.btn-quiet.btn-sm', {
-      type: 'button',
-      onClick: () => { close(); action.onClick(); },
-    }, action.label) : null,
+    act,
     h('button.toast-close', { type: 'button', 'aria-label': 'Dismiss', onClick: close }, icon('x', { size: 14 })));
   region.append(el);
   while (region.children.length > 4) region.firstElementChild.remove();
@@ -405,6 +406,7 @@ export function toast(message, opts = {}) {
     el.addEventListener('focusin', () => clearTimeout(timer));
     el.addEventListener('focusout', () => { clearTimeout(timer); timer = setTimeout(close, 2500); });
   }
+  if (opts.focusAction) act?.focus({ preventScroll: true });     // after the listeners: focus stops the countdown
   return { close };
 }
 
@@ -470,6 +472,8 @@ export function modal(opts = {}) {
     if (dismissible && e.target === dialog && dialog._downOnBackdrop) ctrl.close(undefined);
   });
   dialog.addEventListener('close', () => {
+    const toasts = dialog.querySelector('#toasts');       // they outlive the dialog
+    if (toasts) document.body.append(toasts);
     dialog.remove();
     if (onClose) onClose(returnValue);
     resolve(returnValue);

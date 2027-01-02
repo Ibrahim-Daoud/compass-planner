@@ -225,7 +225,7 @@ export async function render(root, ctx) {
     return h('section.task-group', { 'aria-label': g.label },
       h('div.task-group-head',
         g.color ? h('span.chip-dot', { style: { color: g.color } }) : null,
-        h('span', g.label),
+        h('h2.group-heading', g.label),
         h('span.task-group-count', String(g.items.length)),
         g.hint ? h('span.small.subtle', { style: { fontWeight: 400 } }, g.hint) : null,
         h('span.spacer'),

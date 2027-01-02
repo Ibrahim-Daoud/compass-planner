@@ -75,7 +75,8 @@ one. Today also offers it from a week after the last day of term.
   against the limit, a monthly timesheet you can copy into a spreadsheet, and download a CSV file. Limits and days off
   only warn: no hours are refused or dropped.
 - **Backups.** A copy is saved on every start (the newest 14 are kept). If the data file is found to be damaged, the
-  copy is named `damaged-…`, the good copies are kept and Compass tells you. You can also download a backup file and restore
+  copy is named `damaged-…`, the good copies are kept and Compass tells you. A copy of a file with nothing in it is named
+  `empty-…` and never pushes a good copy out. You can also download a backup file and restore
   from one in Settings.
 - **New term.** Settings > General > Start a new term archives the courses you pick, sets the new dates and lists past
   terms. Nothing is deleted, and a `before-term` backup is saved first (the newest 5 are kept).
@@ -125,7 +126,7 @@ If the message says the file is damaged, Compass has left it untouched. To go ba
 
 1. Open `%LOCALAPPDATA%\Compass`. Move `compass.db` somewhere else, together with `compass.db-wal` and
    `compass.db-shm` if they are there.
-2. Copy the newest file from `backups` whose name does not start with `damaged-` into that folder and name the copy
+2. Copy the newest file from `backups` whose name does not start with `damaged-` or `empty-` into that folder and name the copy
    `compass.db`.
 3. Open Compass. If that copy does not open either, try the one before it.
 
@@ -136,8 +137,9 @@ On a Mac the folder is `~/Library/Application Support/Compass`.
 Use **Apps > Installed apps** in Windows. Your data is kept. To remove it as well, delete the `%LOCALAPPDATA%\Compass`
 folder afterwards.
 
-Uninstalling also removes the saved Moodle keys, the Start with Windows shortcut and the Moodle sign-in link handler.
-If you install again, connect Moodle and turn Start with Windows on again.
+Uninstalling also removes the Start with Windows shortcut and the Moodle sign-in link handler, and asks whether to
+remove the saved Moodle keys too (say no if another copy of Compass on this PC uses them). If you install again, turn
+Start with Windows on again.
 
 ## Privacy
 

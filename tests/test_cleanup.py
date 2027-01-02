@@ -50,7 +50,7 @@ class CleanupTests(unittest.TestCase):
         creds = FakeCreds({moodle.TOKEN_TARGET: "a", moodle.HOST_TARGET: "h", moodle.CALENDAR_TARGET: "c"})
         handler = FakeHandler()
         with mock.patch.object(winnotify, "delete_startup_approved", return_value=True) as approved:
-            log = cleanup.run(self.shell, credentials=creds, handler=handler, exe=self.exe)
+            log = cleanup.run(self.shell, credentials=creds, handler=handler, exe=self.exe, forget_keys=True)
         self.assertEqual(handler.unregistered, 1)
         self.assertFalse((self.root / winnotify.SHORTCUT_FILE).exists())
         self.assertFalse((self.root / "Startup" / winnotify.SHORTCUT_FILE).exists())
@@ -59,6 +59,15 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(creds.items, {})
         self.assertEqual(sorted(creds.deleted), sorted(cleanup.CREDENTIAL_TARGETS))
         self.assertEqual(len(log), 7)
+
+    def test_the_saved_keys_stay_unless_asked_for(self):
+        """Another copy of Compass (portable, or from source) reads the same entries."""
+        creds = FakeCreds({moodle.TOKEN_TARGET: "a", moodle.HOST_TARGET: "h", moodle.CALENDAR_TARGET: "c"})
+        with mock.patch.object(winnotify, "delete_startup_approved", return_value=True):
+            log = cleanup.run(self.shell, credentials=creds, handler=FakeHandler(), exe=self.exe)
+        self.assertEqual(creds.deleted, [])
+        self.assertEqual(len(creds.items), 3)
+        self.assertEqual(len(log), 4)
 
     def test_another_copys_shortcuts_and_handler_stay(self):
         other = b"LNK" + r"C:\Dev\Compass\pythonw.exe".encode("utf-16-le")
@@ -78,7 +87,7 @@ class CleanupTests(unittest.TestCase):
         handler = FakeHandler()
         handler.unregister = mock.Mock(side_effect=RuntimeError("belongs to another app"))
         with mock.patch.object(winnotify, "delete_startup_approved", return_value=False):
-            log = cleanup.run(self.shell, credentials=creds, handler=handler, exe=self.exe)
+            log = cleanup.run(self.shell, credentials=creds, handler=handler, exe=self.exe, forget_keys=True)
         self.assertTrue(any("could not remove moodlemobile" in line for line in log))
         self.assertEqual(creds.items, {})
 
@@ -86,9 +95,14 @@ class CleanupTests(unittest.TestCase):
         with mock.patch.object(cleanup, "run", return_value=["removed: x"]) as run, \
                 mock.patch.object(compass_main, "_say") as say, mock.patch("app.server.main") as serve:
             self.assertEqual(compass_main.main(["--cleanup"]), 0)
-        run.assert_called_once()
+        run.assert_called_once_with(forget_keys=False)
         serve.assert_not_called()
         self.assertIn("data folder was kept", say.call_args_list[-1][0][0])
+
+    def test_the_command_forgets_keys_only_with_the_flag(self):
+        with mock.patch.object(cleanup, "run", return_value=[]) as run, mock.patch.object(compass_main, "_say"):
+            self.assertEqual(compass_main.main(["--cleanup", "--forget-keys"]), 0)
+        run.assert_called_once_with(forget_keys=True)
 
 
 if __name__ == "__main__":

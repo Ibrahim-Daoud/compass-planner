@@ -61,7 +61,7 @@ export function shiftMonth(month, by) {
 /**
  * One row per week of the month ('YYYY-MM'). Days of the neighbouring months are blank and left out of the totals,
  * but the weekly limit is about the whole week, so `over` counts them. `copy` is the week's seven daily values,
- * tab-separated, to paste into a spreadsheet row. `amount` is null without a rate.
+ * tab-separated, to paste into a spreadsheet row, with four decimals: with two, three 20-minute days add up to 0.99. `amount` is null without a rate.
  */
 export function monthTable(sessions, month, weekStart, { limit = null, rate = null } = {}) {
   const perDay = new Map();
@@ -86,7 +86,7 @@ export function monthTable(sessions, month, weekStart, { limit = null, rate = nu
       minutes,
       over: !!limit && whole > Math.round(limit * 60),
       amount: amountOf(minutes),
-      copy: cells.map((c) => (c.minutes ? String(Math.round((c.minutes / 60) * 100) / 100) : '')).join('\t'),
+      copy: cells.map((c) => (c.minutes ? String(Math.round((c.minutes / 60) * 10000) / 10000) : '')).join('\t'),
     });
   }
   return { rows, minutes: monthMinutes, amount: amountOf(monthMinutes) };
@@ -108,6 +108,14 @@ export function dayOffWarning(place, date) {
   return `${D.DOW_LONG[D.dayOfWeek(date)]} is a day you do not work at ${place.name}. The hours are kept.`;
 }
 
+/** What the edit form, which has no end date, says about the end of a session that runs a day or longer, else ''. */
+export function keptEndDate(s) {
+  if (!s.start) return '';
+  const days = D.diffDays(s.start, s.end);
+  if (days < 1 || (days === 1 && s.end.slice(11) < s.start.slice(11))) return '';
+  return `It ends ${days === 1 ? 'the next day' : `${days} days after the date`}, and that is kept.`;
+}
+
 /** Seconds worked and on break now, counted on from what the server said when it was fetched. */
 export function timerNow(timer, fetchedAt, now) {
   const passed = Math.max(0, Math.floor((now - fetchedAt) / 1000));
@@ -115,6 +123,22 @@ export function timerNow(timer, fetchedAt, now) {
     worked: timer.worked_sec + (timer.paused ? 0 : passed),
     onBreak: timer.break_sec + (timer.paused ? passed : 0),
   };
+}
+
+/** Whether a timer stopped during a break was cut back to where the break began: not when an earlier end was given. */
+export const endsAtBreak = (paused, given, end) => !!paused && !!end && (!given || given.slice(0, 16) > end);
+
+/** The note half typed for the running timer. One kept for another timer (stopped on another device) is not its note. */
+export const noteFor = (saved, startedAt) => (typeof saved === 'string' ? saved : saved?.at === startedAt ? saved.text : '');
+
+export function importText(out, name) {
+  return [
+    out.added ? `Imported ${out.added} ${out.added === 1 ? 'session' : 'sessions'} (${fmtMinutes(out.minutes)}) into ${name}.`
+      : `Nothing new to import into ${name}.`,
+    out.skipped ? `${out.skipped} already here.` : '',
+    out.deleted ? `Left out ${out.deleted} you had deleted.` : '',
+    out.empty ? `Left out ${out.empty} with no time.` : '',
+  ].filter(Boolean).join(' ');
 }
 
 export const parseProjects = (text) => String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);

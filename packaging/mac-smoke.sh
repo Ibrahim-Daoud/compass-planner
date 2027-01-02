@@ -129,7 +129,7 @@ assert answer == (True, ""), answer')
 post /api/alerts/windows '{"on": true}' >/dev/null
 post /api/alerts/test '{}' | grep -q '"ok": *true' || fail "the built app could not send a test notification."
 
-step "the secrets file is 0600, and --cleanup removes it with the login item"
+step "the secrets file is 0600; --cleanup removes the login item, and the file only with --forget-keys"
 (cd "$ROOT" && "$PYTHON" -c 'from app.host import posix
 posix.secrets.write("Compass/MoodleCalendar", "made-up smoke test value")')
 [ "$(stat -f %Lp "$DATA/secrets.json")" = 600 ] || fail "secrets.json is not 0600."
@@ -139,7 +139,9 @@ post /api/alerts/startup '{"on": true}' >/dev/null
 wait_for 30 "the server to stop" server_gone
 "$SERVER" --cleanup
 [ ! -e "$AGENT" ] || fail "--cleanup left the login item."
-[ ! -e "$DATA/secrets.json" ] || fail "--cleanup left the secrets file."
+[ -f "$DATA/secrets.json" ] || fail "--cleanup must keep the saved keys."
+"$SERVER" --cleanup --forget-keys
+[ ! -e "$DATA/secrets.json" ] || fail "--cleanup --forget-keys left the secrets file."
 [ -f "$DATA/compass.db" ] || fail "--cleanup must keep the data."
 
 echo "All Mac smoke checks passed."

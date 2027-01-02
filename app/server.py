@@ -15,9 +15,11 @@ import logging.handlers
 import mimetypes
 import os
 import re
+import socket
 import sqlite3
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -72,6 +74,10 @@ def content_type_for(path: Path) -> str:
     ext = path.suffix.lower()
     return CONTENT_TYPES.get(ext) or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
+
+#: How long, and for how many bytes, a connection that is closing keeps discarding a body it never read.
+LINGER_SECONDS = 2.0
+LINGER_BYTES = 8_000_000
 
 MIN_COMPRESS = 1024          # smaller answers are not worth compressing
 _GZIP_STATIC: dict = {}      # (path, mtime_ns, size) -> gzip bytes, for the page's own files
@@ -161,6 +167,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = f"Compass/{VERSION}"
     protocol_version = "HTTP/1.1"
     server: CompassServer
+    _unread = False          # the request announced a body that nothing has read
 
     # ---- plumbing -------------------------------------------------------
     def log_message(self, fmt, *args):
@@ -212,9 +219,32 @@ class Handler(BaseHTTPRequestHandler):
         with headers of the sender's choosing and no CSRF check able to tell. So unless the request plainly has no
         body, the connection closes after the answer; only ``_read_body`` lifts that, once it has read it all."""
         self._close_after = self.close_connection
-        if self.headers.get_all("Transfer-Encoding") or self._bad_headers() \
-                or self._content_lengths() not in ([], ["0"]):
+        self._unread = bool(self.headers.get_all("Transfer-Encoding") or self._bad_headers()
+                            or self._content_lengths() not in ([], ["0"]))
+        if self._unread:
             self.close_connection = True
+
+    def finish(self):
+        super().finish()                  # the answer is flushed
+        if self._unread:
+            self._linger()
+
+    def _linger(self) -> None:
+        """Closing with bytes still unread makes Windows reset the connection, and the reset can overtake the answer.
+        So say there is nothing more to send, then throw away what is still coming (it is never parsed), within a
+        time and size limit."""
+        end = time.monotonic() + LINGER_SECONDS
+        left = LINGER_BYTES
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while left > 0 and (wait := end - time.monotonic()) > 0:
+                self.connection.settimeout(wait)
+                chunk = self.connection.recv(65536)
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            pass
 
     def _read_body(self) -> bytes | None:
         """Request body, or None after sending an error."""
@@ -239,6 +269,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_api(api.error_response(400, "The request body was cut short"))
             return None
         self.close_connection = self._close_after
+        self._unread = False
         return body
 
     # ---- dispatch -----------------------------------------------------------
@@ -447,8 +478,8 @@ def _damaged_advice(db_path: Path) -> str:
         return head + (f"There are no good backup copies in it. If you have a backup file you downloaded, move {name} "
                        "somewhere else, open Compass and restore it in Settings > Data.")
     return head + (f"To go back to a copy: move {name} (and {name}-wal and {name}-shm, if they are there) somewhere "
-                   f"else, copy the newest file in the backups folder that does not start with damaged- to where {name} "
-                   f"was, name the copy {name}, and open Compass. If that one does not open, try the one before it.")
+                   f"else, copy the newest file in the backups folder that does not start with damaged- or empty- to "
+                   f"where {name} was, name the copy {name}, and open Compass. If that one does not open, try the one before it.")
 
 
 def _cannot_open(db_path: Path, exc: Exception, dialog: bool) -> int:

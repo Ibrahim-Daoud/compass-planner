@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { h, svg, safeHref, unfinished } from '../../web/js/ui.js';
+import { h, svg, safeHref, unfinished, toast } from '../../web/js/ui.js';
 
 // Just enough DOM for h() and svg(): it records what they set. Removed again after each use.
 function withDom(fn) {
@@ -66,4 +66,50 @@ test('a very long course code, title or deadline name wraps instead of widening 
   }
   // ... without squeezing the risk chip beside the name until it is cut off
   assert.match(css, /^\.course-card-head > \.chip \{ flex: none; \}/m);
+});
+
+// A modal dialog makes the rest of the page inert: a toast left in <body> is hidden, unread and cannot be dismissed.
+test('toasts are shown inside the open dialog, and in the page again without one', () => {
+  const before = { Node: globalThis.Node, document: globalThis.document };
+  class Node {
+    constructor() { this.kids = []; this.classList = { add() {} }; this.style = {}; }
+    append(...kids) {
+      for (const k of kids) {
+        k.parentNode?.kids.splice(k.parentNode.kids.indexOf(k), 1);
+        k.parentNode = this;
+        this.kids.push(k);
+      }
+    }
+    get children() { return this.kids.filter((k) => k.attrs); }
+    get firstElementChild() { return this.children[0]; }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener() {}
+  }
+  const element = () => Object.assign(new Node(), { attrs: {} });
+  const body = element();
+  const dialogs = [];
+  const find = (node, id) => (node.id === id ? node : node.kids.reduce((got, k) => got || find(k, id), null));
+  Object.assign(globalThis, {
+    Node,
+    document: {
+      body, createElement: element, createElementNS: element, createTextNode: () => new Node(),
+      getElementById: (id) => find(body, id), querySelectorAll: () => dialogs,
+    },
+  });
+  try {
+    toast('one', { timeout: 0 });
+    const region = find(body, 'toasts');
+    assert.equal(region.parentNode, body);
+    const dialog = element();
+    body.append(dialog);
+    dialogs.push(dialog);
+    toast('two', { timeout: 0 });
+    assert.equal(region.parentNode, dialog);
+    dialogs.length = 0;
+    toast('three', { timeout: 0 });
+    assert.equal(region.parentNode, body);
+    assert.equal(region.children.length, 3);
+  } finally {
+    Object.assign(globalThis, before);
+  }
 });

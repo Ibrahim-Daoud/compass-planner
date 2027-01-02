@@ -2,8 +2,9 @@
 
     Compass.exe                       start Compass and open it in the browser (or show the one already running)
     Compass.exe --background          start without opening the browser (the "Start with Windows" shortcut)
-    Compass.exe --quit                ask the running Compass to close itself
-    Compass.exe --cleanup             remove the link handler, shortcuts and saved Moodle keys (the uninstaller runs this)
+    Compass.exe --quit                ask the running Compass to close itself (exit code 1 if it stays)
+    Compass.exe --cleanup             remove the link handler and shortcuts (the uninstaller runs this)
+    Compass.exe --cleanup --forget-keys   the same, and remove the saved Moodle keys too
     Compass.exe --moodle-link URL     hand a moodlemobile:// sign-in link to the running Compass (Windows calls this)
     --port N / --db FILE              for development: use that port / database
 
@@ -66,10 +67,25 @@ def _say(text: str) -> None:
         print(text)
 
 
-def quit_running(port: int | None = None, wait: float = 5.0) -> int:
-    """POST /api/quit to the running Compass and wait for it to go. Exit 0 also when none is running."""
-    port = instance.find_running() if port is None else (port if instance.probe(port) else None)
+def quit_running(port: int | None = None, wait: float = 15.0) -> int:
+    """POST /api/quit to the running Compass and wait for it to go. Exit 0 when it has gone or none was running,
+    1 when it is still there: the installer must not go on over it.
+
+    Without ``--port`` the one-instance name counts too: the port closes a little before the program ends, and a
+    Compass that is still starting holds the name before it answers."""
+    any_port = port is None
+    end = time.monotonic() + wait
+    if any_port:
+        port = instance.find_running()
+        while port is None and instance.held() and time.monotonic() < end:     # still starting: wait for its port
+            time.sleep(0.25)
+            port = instance.find_running()
+    elif not instance.probe(port):
+        port = None
     if port is None:
+        if any_port and instance.held():
+            _say("Compass is still running but does not answer. Close it in Task Manager.")
+            return 1
         _say("Compass is not running.")
         return 0
     request = urllib.request.Request(
@@ -79,19 +95,21 @@ def quit_running(port: int | None = None, wait: float = 5.0) -> int:
         with _NO_PROXY.open(request, timeout=5):
             pass
     except (urllib.error.URLError, OSError):
-        _say("Compass is not running.")
-        return 0
+        pass                        # refused, or it went on its own: whether it is still there decides below
     end = time.monotonic() + wait
-    while time.monotonic() < end and instance.probe(port, timeout=0.3):
+    while True:
+        alive = bool(instance.probe(port, timeout=0.3)) or (any_port and instance.held())
+        if not alive or time.monotonic() >= end:
+            break
         time.sleep(0.2)
-    _say("Compass is closed.")
-    return 0
+    _say("Compass is still running." if alive else "Compass is closed.")
+    return 1 if alive else 0
 
 
-def cleanup() -> int:
+def cleanup(forget_keys: bool = False) -> int:
     """Undo what Compass set up outside its folder (see ``app.cleanup``). The data folder is kept."""
     from app import cleanup as cleanup_module
-    for line in cleanup_module.run():
+    for line in cleanup_module.run(forget_keys=forget_keys):
         _say(line)
     _say("Your Compass data folder was kept: " + str(paths.data_dir()))
     return 0
@@ -115,7 +133,7 @@ def main(argv=None) -> int:
     if has_link:
         return moodle_link(link)
     if "--cleanup" in argv:
-        return cleanup()
+        return cleanup(forget_keys="--forget-keys" in argv)
     ours, rest = _parse(argv)
     if ours.quit:
         return quit_running(ours.port)

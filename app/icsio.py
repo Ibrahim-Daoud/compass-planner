@@ -3,6 +3,8 @@
 Export writes UTC times (converted from local wall time with the computer's zone, daylight
 saving included), CRLF line endings, 75-octet line
 folding, escaped text, stable UIDs (from ``db.export_keys``) and VALARMs derived from ``reminder_leads``.
+A deadline has no DTEND, an exam lasts its length (all day when only its date is known), and a postponed
+assessment is left out, as is the task Compass made to prepare an assessment that is listed on the same date.
 
 Import parses folded lines, ``DTSTART;VALUE=DATE``, ``TZID=`` parameters and ``Z``
 times. ``Z``, ``UTC`` and ``TZID`` times are converted to local time, a ``TZID`` by the rules
@@ -31,6 +33,7 @@ UID_DOMAIN = "compass.local"
 PRODID = "-//Compass//Study Platform//EN"
 UTC_ZONES = {"UTC", "GMT", "Z", "ETC/UTC", "ETC/GMT", "UCT"}
 CRLF = "\r\n"
+_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")      # no content line may hold these; a tab may
 
 
 # --------------------------------------------------------------------------
@@ -98,12 +101,17 @@ def _vevent(uid: str, summary: str, start: datetime, end: datetime, now: datetim
             transparent=False, leads=()) -> list[str]:
     lines = ["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{_utc(now)}"]
     if all_day:
-        last = end.date() if end.date() >= start.date() else start.date()
+        last = end.date()
+        if end.time() == time.min:           # an end at 00:00 is the start of that day, not a day of its own
+            last -= timedelta(days=1)
+        last = max(last, start.date())
         lines.append(f"DTSTART;VALUE=DATE:{start.strftime('%Y%m%d')}")
         lines.append(f"DTEND;VALUE=DATE:{(last + timedelta(days=1)).strftime('%Y%m%d')}")
     else:
-        lines.append(f"DTSTART:{_utc(start)}")
-        lines.append(f"DTEND:{_utc(max(end, start))}")
+        begin, finish = _utc(start), _utc(end)
+        lines.append(f"DTSTART:{begin}")
+        if finish > begin:                   # RFC 5545: DTEND is later than DTSTART, or left out
+            lines.append(f"DTEND:{finish}")
     lines.append(f"SUMMARY:{escape_text(summary)}")
     if description:
         lines.append(f"DESCRIPTION:{escape_text(description)}")
@@ -113,11 +121,12 @@ def _vevent(uid: str, summary: str, start: datetime, end: datetime, now: datetim
         lines.append(f"CATEGORIES:{escape_text(categories)}")
     lines.append("STATUS:TENTATIVE" if tentative else "STATUS:CONFIRMED")
     lines.append("TRANSP:TRANSPARENT" if (transparent or tentative) else "TRANSP:OPAQUE")
-    if not all_day and not tentative:
+    if not tentative:
+        related = ";RELATED=END" if all_day else ""       # a date is due at its end, not at the midnight it starts
         for minutes in leads:
             lines += ["BEGIN:VALARM", "ACTION:DISPLAY",
                       f"DESCRIPTION:{escape_text(summary)}",
-                      f"TRIGGER:-PT{int(minutes)}M", "END:VALARM"]
+                      f"TRIGGER{related}:-PT{int(minutes)}M", "END:VALARM"]
     lines.append("END:VEVENT")
     return lines
 
@@ -153,19 +162,27 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
             term_end = max(first, now.date()) + timedelta(days=112)      # open-ended weekly events: 16 weeks ahead
         last = max(([term_end] if term_end else []) + [parse_dt(e["end"]).date() for e in events]
                    + [parse_date(e["repeat_until"]) for e in events if e.get("repeat_until")])
+        moved = _moved_dates(events)            # a class moved outside those dates is still a class
+        first, last = min([first, *moved]), max([last, *moved])
         for occ in rc.expand_events(events, first, last, term_end):
             course = courses.get(occ.get("course_id"))
-            uid = f"compass-event-{key('event', occ['event_id'])}-{occ['date'].replace('-', '')}@{UID_DOMAIN}"
+            # Only a weekly event has its date in the name: a one-off one that is moved must stay the same event.
+            day = f"-{occ['date'].replace('-', '')}" if occ["recurring"] else ""
+            uid = f"compass-event-{key('event', occ['event_id'])}{day}@{UID_DOMAIN}"
             leads = engine.leads_for(settings, engine.lead_key_for_event(occ.get("kind")))
             lines += _vevent(
                 uid, occ["title"], parse_dt(occ["start"]), parse_dt(occ["end"]), now,
                 all_day=bool(occ.get("all_day")), description=occ.get("notes") or "",
                 location=occ.get("location") or "", categories=course["code"] if course else "",
-                tentative=not occ.get("confirmed", 1), leads=leads)
+                tentative=not occ.get("confirmed", 1), leads=() if occ.get("all_day") else leads)
 
     # ---- assessments -----------------------------------------------------------
+    listed = {}
     for a in data.get("assessments", []):
         if a.get("status") not in ("upcoming", "missed") or a.get("course_id") in archived:
+            continue
+        listed[a["id"]] = a["due"]
+        if a.get("status") == "upcoming" and a.get("postponed"):     # D18: its old date is not when it happens
             continue
         course = courses.get(a.get("course_id"))
         due = parse_dt(a["due"])
@@ -173,7 +190,10 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
         desc = " ".join(x for x in (
             f"Weight {a['weight']:g}%." if a.get("weight") is not None else "",
             a.get("notes") or "") if x)
-        lines += _vevent(uid, a["title"], due, due, now, description=desc,
+        # An exam starts at ``due`` and lasts its length; one with only a date (23:59, no length) is the whole day.
+        date_only = (a.get("type") in engine.EXAM_TYPES and not a.get("duration_min")
+                     and (due.hour, due.minute) == (23, 59))
+        lines += _vevent(uid, a["title"], due, engine.exam_end(a) or due, now, all_day=date_only, description=desc,
                          categories=course["code"] if course else "",
                          leads=engine.leads_for(settings, engine.lead_key_for_assessment(a.get("type"))))
 
@@ -183,6 +203,10 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
             continue
         if scope == "academic" and t.get("category") != "academic":
             continue
+        # "Prepare: ..." on the date of its assessment is one deadline, not two (and none while that is postponed).
+        # A study session, a task typed by hand and one moved to its own date stay.
+        if engine._is_its_assessment(t, listed):
+            continue
         course = courses.get(t.get("course_id"))
         due = parse_dt(t["due"])
         lines += _vevent(f"compass-task-{key('task', t['id'])}@{UID_DOMAIN}", "Task: " + t["title"], due, due, now,
@@ -191,7 +215,21 @@ def export_ics(data: dict, now: datetime, scope: str = "all") -> str:
                          leads=engine.leads_for(settings, "default"))
 
     lines.append("END:VCALENDAR")
-    return CRLF.join(fold_line(line) for line in lines) + CRLF
+    return CRLF.join(fold_line(_CONTROL.sub("", line)) for line in lines) + CRLF
+
+
+def _moved_dates(events: list[dict]) -> list:
+    """The days that one-day moves of weekly events go to."""
+    days = []
+    for event in events:
+        for change in (event.get("exceptions") or {}).values():
+            if change.get("action") == "move":
+                for value in (change.get("new_start"), change.get("new_end")):
+                    try:
+                        days.append(parse_dt(value).date())
+                    except ValueError:
+                        pass                     # expand_events leaves such a move alone too
+    return days
 
 
 # --------------------------------------------------------------------------
@@ -448,13 +486,14 @@ def _parse_duration(value: str) -> timedelta | None:
 def parse_ics(text: str) -> list[dict]:
     """Parse VEVENTs. Each result has uid, summary, description, location, categories
     (list), start, end (local naive datetimes; end may be None), all_day, cancelled, repeats,
-    instance and zone_unknown. ``start`` is None when DTSTART is missing or unreadable.
+    instance, zone_unknown and own_file (the file is a Compass export). ``start`` is None when DTSTART is missing or unreadable.
 
     For series: rrule, rdate, exdates (``(local, date_only)``), recurrence_id (the same pair or None), ``range``
     (the change is for that date and all later ones) and, with a start, wall / tzid / zones (the start as written)."""
     events: list[dict] = []
     current: dict | None = None
     alarm_depth = 0
+    own_file = False
     zones: dict[str, dict] = {}
     zone: dict | None = None             # the VTIMEZONE being read, and its STANDARD / DAYLIGHT part
     part: dict | None = None
@@ -501,6 +540,8 @@ def parse_ics(text: str) -> list[dict]:
             else:
                 part[name] = value.strip()
             continue
+        if name == "PRODID" and current is None:
+            own_file = value.strip() == PRODID
         if current is None or alarm_depth:
             continue
         if name == "UID":
@@ -537,6 +578,7 @@ def parse_ics(text: str) -> list[dict]:
             current["_duration"] = _parse_duration(value)
     for event in events:
         _finish_event(event, zones)
+        event["own_file"] = own_file
     return events
 
 
@@ -682,8 +724,9 @@ _LAB = re.compile(r"\b(lab|laboratory)\b", re.IGNORECASE)
 
 
 def _is_class(ev: dict) -> bool:
-    """A timed event of up to a day that does not read as work to hand in or sit: a lecture, a tutorial."""
-    if ev["all_day"] or ev["end"] is None or not timedelta(0) < ev["end"] - ev["start"] <= timedelta(days=1):
+    """A timed event of up to a day that does not read as work to hand in or sit: a lecture, a tutorial.
+    Never in a Compass export: its classes have a UID of Compass's own, so what is left there is an assessment."""
+    if ev.get("own_file") or ev["all_day"] or ev["end"] is None or not timedelta(0) < ev["end"] - ev["start"] <= timedelta(days=1):
         return False
     title = clean_title(ev["summary"])
     lab_session = bool(_LAB.search(title)) and "report" not in title.lower()   # "lab" alone reads as a report
@@ -1010,6 +1053,10 @@ def plan_import(events: list[dict], courses: list[dict], existing_by_uid: dict,
             plan["unknown_zone"] += ev["zone_unknown"]
             if ev["repeats"]:
                 repeating.add(uid)
+            if ev["own_file"]:          # a Compass export is not the source calendar: what is here stays
+                plan["skipped"] += 1
+                plan["own"] += 1
+                continue
             _take_existing(plan, existing, title, due)
             continue
 

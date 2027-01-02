@@ -121,7 +121,7 @@ Forms and dialogs:
 - `modal({ title, description, body, footer, size: 'sm'|'md'|'lg', dismissible })` -> `{ el, close(v), result }`
   (native `<dialog>`, Esc/backdrop close, focus returns to opener). `body`/`footer` may be functions of `ctrl`.
 - `confirmDialog({ title, message, confirmLabel, danger })` -> Promise<boolean>.
-- `toast(message, { tone: 'info'|'success'|'warn'|'error', title, action: { label, onClick }, timeout })`.
+- `toast(message, { tone: 'info'|'success'|'warn'|'error', title, action: { label, onClick }, timeout, focusAction })`. `focusAction: true` moves the focus to the action button (for one asked for from the keyboard).
 
 Layout pieces:
 - `pageHeader({ eyebrow, title, subtitle, actions })` (every view starts with one).
@@ -415,7 +415,7 @@ The last block of `css/app.css` raises buttons, segmented controls and menu rows
 Route `#/work`, optional (`modules.work`). The view draws what `GET /api/work` and the chosen workplace's sessions say:
 timer, add form, week, monthly timesheet, CSV and import. The running timer is kept by the server; the page counts on
 from `worked_sec` (`workkit.timerNow`), so a wrong device clock does not matter. Only the chosen workplace and the
-timer's half-typed note are kept in `localStorage` (`work.place`, `work.note`). All sums (week, month, limit, copy rows,
+timer's half-typed note are kept in `localStorage` (`work.place`, and `work.note` as `{at, text}`, tied to its timer). All sums (week, month, limit, copy rows,
 summary text) are pure functions in `workkit.js`, tested in `tests/web/workkit.test.mjs`. Weeks follow the
 `week_start` setting.
 

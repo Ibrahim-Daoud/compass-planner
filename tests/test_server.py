@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,13 @@ from app import api, db, instance, server
 from tests.test_instance import use_secret
 
 NOW = datetime(2026, 10, 18, 9, 0)
+
+
+def _add_a_course(app):
+    conn = app.connect()
+    with conn:
+        db.insert_row(conn, "courses", {"code": "X", "title": "Y"}, NOW)
+    conn.close()
 
 
 def serving(db_file, case):
@@ -110,9 +118,33 @@ class StartupTests(unittest.TestCase):
                 return tick[0]
 
             app = api.App(Path(tmp) / "c.db", clock=clock)
+            app.startup()
+            _add_a_course(app)
             for _ in range(18):
                 app.startup()
             self.assertEqual(len(list((Path(tmp) / "backups").glob("compass-*.db"))), 14)
+
+    def test_a_missing_data_file_does_not_push_the_good_backups_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tick = [NOW]
+
+            def clock():
+                tick[0] += timedelta(seconds=1)
+                return tick[0]
+
+            app = api.App(Path(tmp) / "c.db", clock=clock)
+            app.startup()
+            _add_a_course(app)
+            for _ in range(14):
+                app.startup()
+            backups = Path(tmp) / "backups"
+            good = {p.name for p in backups.glob("compass-*.db")}
+            self.assertEqual(len(good), 14)
+            for suffix in ("", "-wal", "-shm"):
+                Path(str(app.db_path) + suffix).unlink(missing_ok=True)
+            for _ in range(20):
+                app.startup()
+            self.assertEqual({p.name for p in backups.glob("compass-*.db")}, good)
 
     def test_static_path_resolution(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -477,6 +509,61 @@ class RequestBodyTests(unittest.TestCase):
         data = (self.request("GET /") + self.request("GET /api/health", "Content-Length: 0")
                 + self.request("OPTIONS /") + self.request("GET /api/health", "Connection: close"))
         self.assertEqual(self.exchange(data), [b"200", b"200", b"405", b"200"])
+
+
+class RefusedBodyTests(unittest.TestCase):
+    """A request refused before its body is read must still be answered when that body arrives late. Closing with
+    bytes unread makes Windows reset the connection, and the client then loses the answer."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.httpd = serving(Path(tmp.name) / "a.db", self)
+        self.httpd.app.startup(make_backup=False)
+
+    def connect(self, line, *headers):
+        port = self.httpd.server_address[1]
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.addCleanup(sock.close)
+        head = [f"{line} HTTP/1.1", f"Host: 127.0.0.1:{port}", *headers, "", ""]
+        sock.sendall("\r\n".join(head).encode())
+        return sock
+
+    def answer(self, sock):
+        received = b""
+        while chunk := sock.recv(65536):
+            received += chunk
+        return received
+
+    def test_the_answer_survives_a_body_sent_after_it(self):
+        body = b"x" * 200_000
+        for line, headers, status in (
+                ("POST /api/open", [f"Content-Length: {len(body)}"], b"403"),
+                ("POST /index.html", [f"Content-Length: {len(body)}"], b"405"),
+                ("OPTIONS /", [f"Content-Length: {len(body)}"], b"405"),
+                ("POST /api/settings", ["X-Compass: 1", "Transfer-Encoding: chunked"], b"411"),
+                ("POST /api/settings", ["X-Compass: 1", "Content-Length: 99999999999"], b"413")):
+            with self.subTest(line=line, status=status):
+                sock = self.connect(line, *headers)
+                time.sleep(0.2)             # the server answers before the body is on its way
+                sock.sendall(body)
+                time.sleep(0.2)
+                self.assertIn(b"HTTP/1.1 " + status, self.answer(sock))
+
+    def test_a_refused_caller_that_sends_no_body_is_not_kept_waiting(self):
+        sock = self.connect("POST /api/open", "Content-Length: 100")
+        started = time.monotonic()
+        self.assertIn(b"HTTP/1.1 403", self.answer(sock))
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_the_server_stops_listening_to_a_refused_caller_that_never_stops(self):
+        with mock.patch.object(server, "LINGER_SECONDS", 0.3):
+            sock = self.connect("POST /api/open", "Content-Length: 1000000")
+            started = time.monotonic()
+            with self.assertRaises(OSError):
+                while time.monotonic() - started < 5:
+                    sock.sendall(b"x")
+                    time.sleep(0.05)
 
 
 class ContentSecurityPolicyTests(unittest.TestCase):

@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from app import db, workhours
+from datetime import timedelta
+
+from app import db, localtime, workhours
 from app.api import Response, json_response, route
 
 
 def _now(rq):
-    return rq.app.exact_clock()
+    """The wall time now, marked when it is the second reading of an hour that a clock change repeats: the clock
+    drops that, and the real time tells."""
+    wall = rq.app.exact_clock()
+    again = wall.replace(fold=1)
+    return again if abs(localtime.to_utc(again) - localtime.now_utc()) < timedelta(minutes=5) else wall
 
 
 @route("GET", r"/api/work")
@@ -90,5 +96,5 @@ def h_timer_stop(rq):
 
 @route("DELETE", r"/api/work/timer")
 def h_timer_discard(rq):
-    workhours.discard_timer(rq.conn)
+    workhours.discard_timer(rq.conn, rq.query.get("started_at"))
     return {"deleted": True}

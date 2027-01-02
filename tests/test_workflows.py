@@ -5,6 +5,8 @@ import re
 import unittest
 from pathlib import Path
 
+from app import instance
+
 RELEASE = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
 
 
@@ -17,6 +19,100 @@ def jobs(text):
 def needs(body):
     found = re.search(r"^    needs: \[?([\w, -]+)\]?", body, re.MULTILINE)
     return [n.strip() for n in found.group(1).split(",")] if found else []
+
+
+class SmokeScriptTests(unittest.TestCase):
+    """``packaging/win-smoke.ps1`` installs and uninstalls, so it is only read here, never run."""
+
+    def setUp(self):
+        self.script = (Path(__file__).resolve().parent.parent / "packaging" / "win-smoke.ps1").read_text(encoding="utf-8")
+
+    def test_it_tries_the_newest_installer_in_dist(self):
+        self.assertRegex(self.script, r"Sort-Object LastWriteTime -Descending \| Select-Object -First 1")
+
+    def test_it_refuses_a_pc_that_uses_compass_before_installing(self):
+        install = self.script.index("Start-Process $Setup")
+        for guard in ("Test-Path $allUsersKey", r"Compass\compass.db", r".compass\compass.db",
+                      '"no Compass data is here'):
+            self.assertLess(self.script.index(guard), install, guard)
+
+
+class InstallerScriptTests(unittest.TestCase):
+    """``packaging/compass.iss`` cannot be compiled without Inno Setup: its rules are read as text."""
+
+    def setUp(self):
+        self.script = (Path(__file__).resolve().parent.parent / "packaging" / "compass.iss").read_text(encoding="utf-8")
+
+    def section(self, name):
+        body = self.script.split(f"\n[{name}]\n", 1)[1].split("\n[", 1)[0]
+        return [line for line in body.splitlines() if line and not line.startswith(";")]
+
+    def test_an_upgrade_empties_only_the_old_programs_own_folder(self):
+        self.assertEqual(self.section("InstallDelete"),
+                         [r'Type: filesandordirs; Name: "{app}\_internal"; Check: IsEarlierCompass'])
+        check = self.script.split("function IsEarlierCompass", 1)[1].split("\nend;", 1)[0]
+        self.assertIn(r"{app}\{#AppExe}", check)
+        self.assertIn(r"{app}\_internal\web\index.html", check)
+        self.assertIn(" and ", check)
+
+
+    def test_an_upgrade_leaves_a_shared_folders_internal_alone(self):
+        """Another PyInstaller program in the same folder keeps its files in the same ``_internal``."""
+        check = self.script.split("function IsEarlierCompass", 1)[1].split("\nend;", 1)[0]
+        self.assertIn("not HasOtherPrograms()", check)
+        other = self.script.split("function HasOtherPrograms", 1)[1].split("\nend;", 1)[0]
+        for part in (r"{app}\*.exe", "FindNext", "'compass.exe'", "'unins0'"):
+            self.assertIn(part, other)
+
+    def test_a_broken_install_is_not_asked_to_quit(self):
+        """A failed upgrade leaves Compass.exe without its files: starting it would only show an error box."""
+        close = self.script.split("function CloseRunningCompass", 1)[1].split("\nend;", 1)[0]
+        guard = close.split("Exec(Exe, '--quit'", 1)[0]
+        self.assertIn("CompassHeld() and FileExists(", guard)
+        self.assertIn(r"{app}\_internal\web\index.html", guard)
+
+    def test_another_accounts_compass_counts_as_running(self):
+        """CheckForMutexes says no when the name may not be opened, as for an install elevated as another account."""
+        self.assertNotIn("CheckForMutexes(CompassMutex)", self.script)
+        held = self.script.split("function CompassHeld", 1)[1].split("\nend;", 1)[0]
+        self.assertIn("OpenMutexW($00100000, False, CompassMutex)", held)     # SYNCHRONIZE, as in app/instance.py
+        self.assertIn("DLLGetLastError() = 5", held)                          # ERROR_ACCESS_DENIED
+        self.assertEqual((instance.SYNCHRONIZE, instance.ERROR_ACCESS_DENIED), (0x00100000, 5))
+        self.assertNotIn("setuponly", self.script)                            # the uninstaller asks too
+
+    def test_the_start_menu_never_replaces_a_shortcut_to_another_program(self):
+        """The name is shared with other copies of Compass. What Setup does not create, it does not delete either."""
+        icons = [line for line in self.section("Icons") if "{autoprograms}" in line]
+        self.assertEqual(len(icons), 2)                          # this install always gets an entry of its own
+        self.assertIn(r'"{autoprograms}\{#AppName}";', icons[0])
+        self.assertTrue(icons[0].endswith("Check: StartMenuNameFree"), icons[0])
+        self.assertIn(r'"{autoprograms}\{#AppName} (installed)";', icons[1])
+        self.assertTrue(icons[1].endswith("Check: not StartMenuNameFree"), icons[1])
+        check = self.script.split("function StartMenuNameFree", 1)[1].split("\nend;", 1)[0]
+        for part in (r"{autoprograms}\{#AppName}.lnk", r"{app}\{#AppExe}", "LoadStringFromFile", "Link.TargetPath"):
+            self.assertIn(part, check)
+
+    def test_uninstalling_forgets_the_saved_keys_only_after_a_yes(self):
+        self.assertNotIn("--forget-keys", "\n".join(self.section("UninstallRun")))
+        ask = self.script.split("if (CurUninstallStep = usUninstall)", 1)[1].split("usPostUninstall", 1)[0]
+        for part in ("not UninstallSilent", "MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES", "'--cleanup --forget-keys'"):
+            self.assertIn(part, ask)
+        self.assertEqual(self.script.count("--forget-keys'"), 1)
+
+
+    def test_the_desktop_icon_never_replaces_a_shortcut_that_is_there(self):
+        """What Setup does not create it does not record, so the uninstaller cannot delete it either."""
+        icon = [line for line in self.section("Icons") if "{autodesktop}" in line]
+        self.assertEqual(len(icon), 1)
+        self.assertIn("Tasks: desktopicon; Check: NoDesktopShortcutYet", icon[0])
+        check = self.script.split("function NoDesktopShortcutYet", 1)[1].split("\nend;", 1)[0]
+        self.assertIn(r"not FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'))", check)
+
+
+    def test_the_mac_smoke_test_expects_keys_to_need_the_flag(self):
+        script = (Path(__file__).resolve().parent.parent / "packaging" / "mac-smoke.sh").read_text(encoding="utf-8")
+        kept = script.index('[ -f "$DATA/secrets.json" ] || fail')
+        self.assertLess(kept, script.index('"$SERVER" --cleanup --forget-keys'))
 
 
 class ReleaseWorkflowTests(unittest.TestCase):

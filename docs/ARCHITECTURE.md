@@ -120,7 +120,7 @@ def capabilities() -> dict                  # {"notifications","startup","links"
 | Single instance | `instance.acquire` | named mutex | `fcntl.flock` | `fcntl.flock` (from M) |
 | Open a file | `files.open_path` | `os.startfile` | `open` | `xdg-open` |
 | Open browser | `webbrowser` in `server.py` | unchanged | `webbrowser` | `webbrowser` |
-| Uninstall | `cleanup.py` | unchanged | `--cleanup` removes plist and secrets | same |
+| Uninstall | `cleanup.py` | unchanged | `--cleanup` removes the plist (`--forget-keys`: secrets too) | same |
 | Outlook reading, Ollama path | `outlookmail`, `ollama` | unchanged | reported as not available | same |
 
 - The existing `~/.compass` rule (keep using it if data is there) and `COMPASS_HOME` apply on every OS.

@@ -5,7 +5,9 @@ Removes exactly what Compass creates and nothing else:
 
 * the ``moodlemobile://`` link handler (only if it is Compass's; ``linkhandler.unregister`` checks),
 * the Start Menu and Startup shortcuts named ``Compass.lnk`` and the matching StartupApproved value,
-* the Windows Credential Manager entries ``Compass/Moodle``, ``Compass/MoodleHost`` and ``Compass/MoodleCalendar``.
+* only with ``--forget-keys``: the Windows Credential Manager entries ``Compass/Moodle``, ``Compass/MoodleHost`` and
+  ``Compass/MoodleCalendar``. They are kept otherwise, because another copy of Compass (portable, or run from source)
+  uses the same entries and there is no way to tell whether one exists. The uninstaller asks.
 
 The data folder (database, backups, port file, secret) is NOT touched: it is the user's data, and a reinstall picks it
 up again. Every step is independent and never raises, so one failure does not stop the others.
@@ -36,7 +38,8 @@ def points_here(lnk: Path | None, exe: str | None = None) -> bool:
                                                                   "ignore") in data
 
 
-def run(shell=None, credentials=host.secrets, handler=host.links, exe: str | None = None) -> list[str]:
+def run(shell=None, credentials=host.secrets, handler=host.links, exe: str | None = None,
+        forget_keys: bool = False) -> list[str]:
     """Do every step; return one line per thing that was removed or could not be."""
     shell = shell or host.make_shell()
     log: list[str] = []
@@ -55,7 +58,7 @@ def run(shell=None, credentials=host.secrets, handler=host.links, exe: str | Non
     step("Startup shortcut", lambda: ours_at_startup and shell.remove_startup())
     if ours_at_startup:                                # the approved value is keyed by the same file name
         step("StartupApproved entry", winnotify.delete_startup_approved)
-    for target in CREDENTIAL_TARGETS:
+    for target in CREDENTIAL_TARGETS if forget_keys else ():
         step(f"saved credential {target}", lambda t=target: credentials.delete(t))
     return log
 

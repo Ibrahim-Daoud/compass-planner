@@ -1,9 +1,12 @@
 import contextlib
 import io
 import json
+import os
+import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -36,6 +39,54 @@ class QuitTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         use_secret(self, self.tmp.name)
+        # The PC running the tests may have a real Compass open: its instance name must not decide anything here.
+        self.held = mock.patch.object(compass_main.instance, "held", return_value=False).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def _quit_quietly(self, **kwargs):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = compass_main.quit_running(wait=0, **kwargs)
+        return code, out.getvalue()
+
+    def test_quit_fails_when_compass_keeps_answering(self):
+        with mock.patch.object(compass_main._NO_PROXY, "open"), \
+                mock.patch.object(compass_main.instance, "probe", return_value={"app": "compass"}):
+            code, out = self._quit_quietly(port=8767)
+        self.assertEqual(code, 1)
+        self.assertIn("still running", out)
+
+    def test_a_refused_request_does_not_mean_not_running(self):
+        refused = urllib.error.HTTPError("u", 409, "no", {}, None)
+        with mock.patch.object(compass_main._NO_PROXY, "open", side_effect=refused), \
+                mock.patch.object(compass_main.instance, "probe", return_value={"app": "compass"}):
+            code, out = self._quit_quietly(port=8767)
+        self.assertEqual(code, 1)
+        self.assertNotIn("not running", out)
+
+    def test_quit_fails_while_the_process_still_holds_the_instance_name(self):
+        self.held.return_value = True                          # the port has closed, the program has not ended
+        with mock.patch.object(compass_main._NO_PROXY, "open"), \
+                mock.patch.object(compass_main.instance, "find_running", return_value=8767), \
+                mock.patch.object(compass_main.instance, "probe", return_value=None):
+            self.assertEqual(self._quit_quietly()[0], 1)
+
+    def test_quit_fails_when_compass_is_there_but_never_answers(self):
+        self.held.return_value = True
+        with mock.patch.object(compass_main._NO_PROXY, "open") as opened, \
+                mock.patch.object(compass_main.instance, "find_running", return_value=None):
+            code, out = self._quit_quietly()
+        self.assertEqual(code, 1)
+        self.assertNotIn("not running", out)
+        opened.assert_not_called()
+
+    def test_quit_waits_for_a_compass_that_is_still_starting(self):
+        self.held.side_effect = [True, False]                  # held while starting, free after it has quit
+        with mock.patch.object(compass_main._NO_PROXY, "open") as opened, \
+                mock.patch.object(compass_main.instance, "find_running", side_effect=[None, 8767]), \
+                mock.patch.object(compass_main.instance, "probe", return_value=None), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(compass_main.quit_running(wait=5), 0)
+        opened.assert_called_once()
 
     def test_quit_stops_the_running_instance_by_port(self):
         srv = QuitServer(self, Path(self.tmp.name) / "a.db")
@@ -89,6 +140,23 @@ class QuitTests(unittest.TestCase):
             self.assertEqual(compass_main.main(["--quit", "--port", str(other)]), 0)
         opened.assert_not_called()
         self.assertIn("not running", out.getvalue())
+
+
+class HeldTests(unittest.TestCase):
+    NAME = r"Local\CompassApp-test-held-%d" % os.getpid()
+
+    @unittest.skipUnless(sys.platform == "win32", "named mutexes are Windows")
+    def test_it_sees_the_name_without_taking_it(self):
+        self.assertFalse(instance.held(self.NAME))
+        mutex = instance.acquire(self.NAME)
+        self.addCleanup(mutex.release)
+        self.assertTrue(instance.held(self.NAME))
+        mutex.release()
+        self.assertFalse(instance.held(self.NAME))             # asking did not keep the name alive
+
+    def test_elsewhere_nothing_is_held(self):
+        with mock.patch.object(instance.sys, "platform", "linux"):
+            self.assertFalse(instance.held(self.NAME))
 
 
 class RoutingTests(unittest.TestCase):

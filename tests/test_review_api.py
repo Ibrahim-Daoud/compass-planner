@@ -408,6 +408,8 @@ class IcsApiTests2(Helpers):
         course = self.new_course("ICSX 100")
         self.new_assessment(course, title="Zeta essay", type="assignment")
         self.assertEqual(self.ok(self.get(f"/api/tasks/{old['id']}"))["title"], "Finish: Zeta essay")
+        # On its own date it would be the assessment's entry over again, so the export leaves it out; move it.
+        self.ok(self.patch(f"/api/tasks/{old['id']}", {"due": "2027-03-02"}))
         self.assertNotEqual(self.task_uids()["Finish: Zeta essay"], before)
 
     def test_the_result_counts_items_from_a_compass_export(self):

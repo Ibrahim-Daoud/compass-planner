@@ -396,6 +396,8 @@ class BackupTests(unittest.TestCase):
             path, backups = Path(tmp) / "c.db", Path(tmp) / "b"
             conn = db.connect(path)
             db.migrate(conn)
+            db.insert_row(conn, "courses", {"code": "X", "title": "Y"}, NOW)
+            conn.commit()
             conn.close()
             good = {db.backup_database(path, backups, NOW + timedelta(seconds=i)).name for i in range(14)}
             damage_a_page(path)
@@ -404,6 +406,46 @@ class BackupTests(unittest.TestCase):
             self.assertTrue(all(p.name.startswith(db.DAMAGED_PREFIX) for p in made))
             self.assertEqual(sorted(p.name for p in backups.glob("damaged-*.db")),
                              sorted(p.name for p in made[-3:]))              # the newest few, for rescue
+
+    def test_an_empty_database_never_pushes_out_a_copy_with_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, backups = Path(tmp) / "c.db", Path(tmp) / "b"
+            conn = db.connect(path)
+            db.migrate(conn)
+            db.write_setting(conn, "setup_done", True)          # settings alone are not the user's records
+            conn.commit()
+            backups.mkdir()
+            good = {f"compass-20260101-0900{i:02d}.db" for i in range(14)}
+            for name in good:
+                (backups / name).write_bytes(b"copy")
+            made = [db.backup_database(path, backups, NOW + timedelta(seconds=i)) for i in range(20)]
+            self.assertEqual({p.name for p in backups.glob("compass-*.db")}, good)
+            self.assertEqual(sorted(p.name for p in backups.glob("empty-*.db")),
+                             sorted(p.name for p in made[-3:]))
+            db.insert_row(conn, "courses", {"code": "X", "title": "Y"}, NOW)
+            conn.commit()
+            conn.close()
+            first = db.backup_database(path, backups, NOW + timedelta(minutes=1))
+            self.assertTrue(first.name.startswith("compass-"))
+            self.assertEqual(len(good - {p.name for p in backups.glob("compass-*.db")}), 1)
+
+    def test_an_empty_copy_is_not_a_good_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, backups = Path(tmp) / "c.db", Path(tmp) / "b"
+            conn = db.connect(path)
+            db.migrate(conn)
+            conn.close()
+            self.assertTrue(db.backup_database(path, backups, NOW).name.startswith(db.EMPTY_PREFIX))
+            self.assertFalse(db.has_good_backup(backups))
+
+    def test_an_empty_database_still_names_its_upgrade_and_term_copies_as_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, backups = Path(tmp) / "c.db", Path(tmp) / "b"
+            conn = db.connect(path)
+            db.migrate(conn)
+            conn.close()
+            made = db.backup_database(path, backups, NOW, keep=5, prefix="before-upgrade")
+            self.assertTrue(made.name.startswith("before-upgrade-"))
 
     def test_a_copy_that_fails_half_way_is_not_left_behind(self):
         with tempfile.TemporaryDirectory() as tmp:

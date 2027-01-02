@@ -29,6 +29,11 @@ class DamagedDataTests(unittest.TestCase):
             path = Path(tmp) / "compass.db"
             app = api.App(path, clock=lambda: NOW)
             app.startup()
+            conn = app.connect()
+            with conn:
+                db.insert_row(conn, "courses", {"code": "X", "title": "Y"}, NOW)    # something worth keeping
+            conn.close()
+            app.startup()
             good = dataops.snapshot_bytes(path)
             self.assertIs(app.damaged, False)
             damage_a_page(path)

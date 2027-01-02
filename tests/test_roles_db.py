@@ -204,6 +204,8 @@ class BackupPrefixTests(unittest.TestCase):
             source = Path(folder) / "live.db"
             conn = db.connect(source)
             db.migrate(conn)
+            db.insert_row(conn, "courses", {"code": "X", "title": "Y"}, NOW)
+            conn.commit()
             conn.close()
             out = Path(folder) / "backups"
             kept = db.backup_database(source, out, NOW, keep=2, prefix="before-upgrade")

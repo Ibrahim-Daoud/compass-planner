@@ -13,6 +13,7 @@ import * as W from '../workkit.js';
 
 const PLACE_KEY = 'work.place';
 const NOTE_KEY = 'work.note';
+const MAX_BODY = 8 * 1024 * 1024;     // what the server reads of one request
 
 export async function render(root, ctx) {
   let places = [];
@@ -20,8 +21,11 @@ export async function render(root, ctx) {
   let fetchedAt = 0;
   let sessions = [];
   let placeId = local.get(PLACE_KEY, null);
-  let weekDay = currentDay();
-  let month = currentDay().slice(0, 7);
+  let today = currentDay();
+  let weekDay = today;
+  let month = today.slice(0, 7);
+  let addForm = null;     // the controls of the add form
+  let loads = 0;          // counts loads, so an answer that a later one overtook is dropped
   let parts = null;       // the containers of the chosen workplace
   let builtFor = null;    // which workplace and project list the add form was made for
   let clockEls = null;
@@ -38,10 +42,13 @@ export async function render(root, ctx) {
   // ---------------------------------------------------------------- loading
 
   async function load({ quiet = false } = {}) {
+    loads += 1;
+    const mine = loads;
+    const stale = () => ctx.signal.aborted || mine !== loads;
     if (!quiet) mount(root, header(), loading('Loading work hours'));
     try {
       const out = await api.get('work');
-      if (ctx.signal.aborted) return;
+      if (stale()) return;
       places = asList(out.workplaces);
       timer = out.timer;
       fetchedAt = Date.now();
@@ -49,11 +56,12 @@ export async function render(root, ctx) {
         const first = places.find((p) => timer && p.id === timer.workplace_id) || places.find((p) => !p.archived) || places[0];
         placeId = first ? first.id : null;
       }
-      sessions = placeId ? asList(await api.get(`work/workplaces/${placeId}/sessions`)) : [];
-      if (ctx.signal.aborted) return;
+      const list = placeId ? asList(await api.get(`work/workplaces/${placeId}/sessions`)) : [];
+      if (stale()) return;
+      sessions = list;
       draw();
     } catch (err) {
-      if (ctx.signal.aborted) return;
+      if (stale()) return;
       parts = null;
       mount(root, header(), errorState(err, () => load(), { title: 'Work hours did not load.' }));
     }
@@ -70,7 +78,14 @@ export async function render(root, ctx) {
       return null;
     } finally {
       await reload();
+      setTimeout(holdFocus, 0);     // after the button pressed has had the chance to take it back
     }
+  }
+
+  /** Focus left on something a change took away goes to the page, not to the top of the document. */
+  function holdFocus() {
+    const at = document.activeElement;
+    if (!at || at === document.body || !at.isConnected) document.getElementById('view')?.focus({ preventScroll: true });
   }
 
   function choose(id) {
@@ -89,7 +104,19 @@ export async function render(root, ctx) {
     });
   }
 
+  /** A page left open past midnight: whatever still showed the old day moves on, what was chosen stays. */
+  function followToday() {
+    const now = currentDay();
+    if (now === today) return;
+    const untouched = addForm && ['start', 'end', 'break_min', 'hours', 'note'].every((name) => !addForm[name].value);
+    if (untouched && addForm.day.value === today) addForm.day.value = now;      // half typed, it is about that day
+    if (weekDay === today) weekDay = now;
+    if (month === today.slice(0, 7)) month = now.slice(0, 7);
+    today = now;
+  }
+
   function draw() {
+    followToday();
     const p = place();
     if (!p) {
       parts = null;
@@ -105,8 +132,8 @@ export async function render(root, ctx) {
     if (!parts || builtFor !== built) {
       builtFor = built;
       parts = { top: h('div.stack'), timer: h('div.stack'), add: addCard(p), week: h('div.stack'), month: h('div.stack'),
-        data: h('div.stack') };
-      mount(root, h('div.stack', header(), parts.top, h('div.grid-2', parts.timer, parts.add), parts.week, parts.month, parts.data));
+        data: h('div.stack'), said: h('p.visually-hidden', { role: 'status' }) };
+      mount(root, h('div.stack', header(), parts.said, parts.top, h('div.grid-2', parts.timer, parts.add), parts.week, parts.month, parts.data));
     }
     drawTop(p);
     drawTimer(p);
@@ -161,20 +188,33 @@ export async function render(root, ctx) {
     const clock = h('p.work-clock.num', { role: 'timer', 'aria-label': 'Time worked' }, '');
     const breaks = h('p.small.muted.num', '');
     clockEls = { clock, breaks };
-    const note = input({ value: local.get(NOTE_KEY, ''), maxlength: 500, name: 'timer-note', placeholder: 'What you worked on' });
-    note.addEventListener('input', () => local.set(NOTE_KEY, note.value));
-    const endedAt = input({ type: 'datetime-local', name: 'ended-at' });
+    const since = timer.started_at;      // sent back, so a page left open cannot end a newer timer
+    const wasPaused = timer.paused;
+    const note = input({ value: W.noteFor(local.get(NOTE_KEY), since), maxlength: 500, name: 'timer-note', placeholder: 'What you worked on' });
+    note.addEventListener('input', () => local.set(NOTE_KEY, { at: since, text: note.value }));
+    const endedForm = buildForm([{ name: 'ended_at', label: 'It ended at', type: 'datetime', required: true, full: true }]);
+    endedForm.el.append(h('div.field-full.row', h('button.btn.btn-secondary', { type: 'submit' }, h('span.btn-label', 'Stop at this time'))));
+    endedForm.el.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      endedForm.setError(null);
+      const values = endedForm.read();
+      const problem = endedForm.validate(values);
+      if (problem) { endedForm.setError(problem); return; }
+      const submit = endedForm.el.querySelector('[type="submit"]');
+      if (submit.disabled) return;
+      submit.disabled = true;
+      await stop(values);
+      submit.disabled = false;
+    });
 
     const stop = (extra) => act(async () => {
-      const wasPaused = timer.paused;
-      const row = await api.post('work/timer/stop', { note: note.value, ...extra });
+      const row = await api.post('work/timer/stop', { note: note.value, started_at: since, ...extra });
       local.remove(NOTE_KEY);
-      const where = wasPaused && row.end ? ` It ends at ${row.end.slice(11)}, where the break began.` : '';
+      const where = W.endsAtBreak(wasPaused, extra.ended_at, row.end) ? ` It ends at ${row.end.slice(11)}, where the break began.` : '';
       toast(`Saved ${W.fmtMinutes(row.minutes)}.${where}`, { tone: 'success' });
       warnDayOff(row);
     });
 
-    const since = timer.started_at;
     return h('div.stack-sm',
       h('div.row', h('span.strong', timer.project || W.NO_PROJECT),
         timer.paused ? chip('On break, not counting', { tone: 'warn' }) : chip('Working', { tone: 'success', dot: true })),
@@ -189,16 +229,14 @@ export async function render(root, ctx) {
         button('Discard', async () => {
           const ok = await confirmDialog({ title: 'Discard this timer?', message: 'Its time is not saved.', confirmLabel: 'Discard', danger: true });
           if (!ok) return;
-          await act(() => api.del('work/timer'));
-          local.remove(NOTE_KEY);
+          await act(async () => {
+            await api.del('work/timer', { params: { started_at: since } });
+            local.remove(NOTE_KEY);
+          });
         }, { variant: 'ghost', icon: 'x' })),
       details({
         summary: 'Forgot to stop? Set when it ended',
-        body: h('div.stack-sm', field('It ended at', endedAt),
-          h('div.row', button('Stop at this time', () => {
-            if (!endedAt.value) { toast('Pick the time you stopped.', { tone: 'warn' }); return null; }
-            return stop({ ended_at: endedAt.value });
-          }))),
+        body: endedForm.el,
       }));
   }
 
@@ -231,6 +269,7 @@ export async function render(root, ctx) {
 
   function addCard(p) {
     const form = buildForm(sessionFields(p), { day: currentDay(), project: p.projects[0] || '' });
+    addForm = form.controls;
     form.el.append(h('div.field-full.row', h('button.btn.btn-primary', { type: 'submit' }, h('span.btn-label', 'Add session'))));
     form.el.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -265,7 +304,7 @@ export async function render(root, ctx) {
     };
     return formDialog({
       title: 'Edit session',
-      fields: sessionFields(p, s.project),
+      fields: sessionFields(p, s.project).map((f) => (f.name === 'end' && W.keptEndDate(s) ? { ...f, hint: W.keptEndDate(s) } : f)),
       values,
       onSubmit: async (v) => {
         const row = await api.patch(`work/sessions/${s.id}`, v);
@@ -275,11 +314,21 @@ export async function render(root, ctx) {
     });
   }
 
-  function removeSession(s) {
+  function removeSession(s, byKeyboard) {
     return act(async () => {
       const { session } = await api.del(`work/sessions/${s.id}`);
+      let undone = false;           // a double click on Undo must not bring it back twice
       toast(`Deleted ${W.fmtMinutes(session.minutes)} on ${D.formatDate(session.day)}.`, {
-        action: { label: 'Undo', onClick: () => act(() => api.post('work/sessions/restore', session)) },
+        focusAction: byKeyboard,     // Undo sits at the end of the page, too far to tab to before it goes
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            if (undone) return;
+            undone = true;
+            document.getElementById('view')?.focus({ preventScroll: true });      // the message goes, with its button
+            act(() => api.post('work/sessions/restore', session));
+          },
+        },
       });
     });
   }
@@ -289,7 +338,12 @@ export async function render(root, ctx) {
   function drawWeek(p) {
     const view = W.weekView(sessions, weekDay, weekStartDay());
     const limit = W.limitState(view.minutes, p.weekly_limit);
-    const move = (by) => { weekDay = D.addDays(weekDay, by); drawWeek(p); };
+    const show = (day) => {
+      weekDay = day;
+      drawWeek(p);
+      const now = W.weekView(sessions, weekDay, weekStartDay());
+      parts.said.textContent = `Week ${D.formatDate(now.start, 'dm')} to ${D.formatDate(now.end, 'dmy')}, ${W.fmtMinutes(now.minutes)}`;
+    };
     const total = h('div.stack-xs',
       h('p', h('span.work-total.num', W.fmtMinutes(view.minutes)),
         limit ? h('span.num', { class: limit.over ? 'work-over' : 'muted' }, ` of ${W.fmtMinutes(limit.max)}, ${limit.text}`) : null),
@@ -309,9 +363,9 @@ export async function render(root, ctx) {
       title: 'Week',
       subtitle: `${D.formatDate(view.start, 'dm')} to ${D.formatDate(view.end, 'dmy')}`,
       actions: [
-        iconButton('chevron-left', 'Previous week', () => move(-7)),
-        button('This week', () => { weekDay = currentDay(); drawWeek(p); }, { variant: 'ghost', size: 'sm' }),
-        iconButton('chevron-right', 'Next week', () => move(7)),
+        iconButton('chevron-left', 'Previous week', () => show(D.addDays(weekDay, -7))),
+        button('This week', () => show(currentDay()), { variant: 'ghost', size: 'sm' }),
+        iconButton('chevron-right', 'Next week', () => show(D.addDays(weekDay, 7))),
       ],
       body: h('div.stack', total, projects,
         days.length ? days : h('p.muted', 'Nothing logged this week.'),
@@ -329,18 +383,21 @@ export async function render(root, ctx) {
       h('span.row-tight.work-end',
         h('span.num.strong', W.fmtMinutes(s.minutes)),
         iconButton('edit', `Edit ${what}`, () => editSession(p, s), { size: 'sm' }),
-        iconButton('trash', `Delete ${what}`, () => removeSession(s), { size: 'sm' })));
+        iconButton('trash', `Delete ${what}`, (e) => removeSession(s, e?.detail === 0), { size: 'sm' })));
   }
 
   // -------------------------------------------------------------- timesheet
 
+  /** Draws the month and returns what it shows in a few words, for a screen reader. */
   function drawMonth(p) {
     const start = weekStartDay();
     const table = W.monthTable(sessions, month, start, { limit: p.weekly_limit, rate: p.rate });
     const label = `${D.MONTH_LONG[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
-    const move = (by) => { month = W.shiftMonth(month, by); drawMonth(p); };
+    const show = (next) => { month = next; parts.said.textContent = drawMonth(p); };
+    const summary = `${label}, ${W.decimalHours(table.minutes)} hours`;
     const names = Array.from({ length: 7 }, (_, i) => D.DOW_SHORT[(start + i) % 7]);
 
+    const colHead = (content) => h('th', { scope: 'col' }, content);
     const rows = table.rows.map((r) => h('tr',
       h('th', { scope: 'row' }, `Week ${r.n}`),
       r.cells.map((c) => h('td.num', { class: c.inMonth ? null : 'work-outside' },
@@ -354,24 +411,25 @@ export async function render(root, ctx) {
 
     mount(parts.month, card({
       title: 'Monthly timesheet',
-      subtitle: `${label}, ${W.decimalHours(table.minutes)} hours`,
+      subtitle: summary,
       actions: [
-        iconButton('chevron-left', 'Previous month', () => move(-1)),
-        button('This month', () => { month = currentDay().slice(0, 7); drawMonth(p); }, { variant: 'ghost', size: 'sm' }),
-        iconButton('chevron-right', 'Next month', () => move(1)),
+        iconButton('chevron-left', 'Previous month', () => show(W.shiftMonth(month, -1))),
+        button('This month', () => show(currentDay().slice(0, 7)), { variant: 'ghost', size: 'sm' }),
+        iconButton('chevron-right', 'Next month', () => show(W.shiftMonth(month, 1))),
       ],
       body: h('div.stack-sm',
         h('div.table-wrap', { tabindex: '0', role: 'region', 'aria-label': `Timesheet for ${label}` },
           h('table.table.work-table',
-            h('thead', h('tr', h('th', 'Week'), names.map((n) => h('th', n)), h('th', 'Total hours'),
-              p.rate ? h('th', 'Amount') : null, h('th', h('span.visually-hidden', 'Copy')))),
+            h('thead', h('tr', colHead('Week'), names.map(colHead), colHead('Total hours'),
+              p.rate ? colHead('Amount') : null, colHead(h('span.visually-hidden', 'Copy')))),
             h('tbody', rows),
             h('tfoot', h('tr', h('th', { colspan: 8, scope: 'row' }, 'Month total'),
               h('td.num.strong', W.decimalHours(table.minutes)),
               p.rate ? h('td.num.strong', amountText(table.amount)) : null,
               h('td'))))),
-        h('p.small.muted', 'Hours are decimal. Copy puts one week’s seven daily totals on the clipboard, tab-separated, to paste into a spreadsheet row.')),
+        h('p.small.muted', 'Hours are decimal. Copy puts one week’s seven daily totals on the clipboard, tab-separated, to paste into a spreadsheet row. They have more decimals than shown here, so that they add up to the same total.')),
     }));
+    return summary;
   }
 
   // ------------------------------------------------------------ CSV, import
@@ -386,7 +444,7 @@ export async function render(root, ctx) {
           h('a.btn.btn-secondary', { href: `/api/work/workplaces/${p.id}/export.csv`, download: '' }, h('span.btn-label', 'Download CSV')),
           button('Import a backup', () => file.click(), { icon: 'upload' }),
           file),
-        h('p.small.muted', 'Import reads a JSON backup with a list of entries (start, end, minutes, project, note). Importing the same file again adds nothing.')),
+        h('p.small.muted', 'Import reads a JSON backup with a list of entries (start, end, minutes, project, note). Importing the same file again adds nothing, and sessions you deleted stay deleted.')),
     }));
   }
 
@@ -398,10 +456,13 @@ export async function render(root, ctx) {
       toast('That file is not a JSON backup.', { tone: 'error' });
       return;
     }
+    if (new Blob([JSON.stringify(body)]).size > MAX_BODY) {
+      toast('That file is too large to import (8 MB at most).', { tone: 'error' });
+      return;
+    }
     await act(async () => {
       const out = await api.post(`work/workplaces/${p.id}/import`, body);
-      const already = out.skipped ? ` ${out.skipped} already here.` : '';
-      toast(`Imported ${out.added} sessions (${W.fmtMinutes(out.minutes)}) into ${p.name}.${already}`, { tone: 'success' });
+      toast(W.importText(out, p.name), { tone: 'success' });
       if (out.warning) toast(out.warning, { tone: 'warn', timeout: 0 });
     });
   }
@@ -420,14 +481,21 @@ export async function render(root, ctx) {
       ],
       values: p ? { ...p, projects: p.projects.join('\n') } : { days_off: [] },
       submitLabel: p ? 'Save' : 'Add',
-      extraActions: p ? (dialog) => [
-        button(p.archived ? 'Unarchive' : 'Archive', async () => {
-          await api.patch(`work/workplaces/${p.id}`, { archived: !p.archived });
-          dialog.close(null);
-          await reload();
-        }, { variant: 'ghost' }),
-        button('Delete', async () => { if (await removePlace(p)) dialog.close(null); }, { variant: 'ghost', icon: 'trash' }),
-      ] : null,
+      extraActions: p ? (dialog, form) => {
+        // A toast is behind the open dialog, out of reach of the keyboard and a screen reader: say it in the form.
+        const inForm = (fn) => async () => {
+          form.setError(null);
+          try { await fn(); } catch (err) { form.setError(errorMessage(err)); }
+        };
+        return [
+          button(p.archived ? 'Unarchive' : 'Archive', inForm(async () => {
+            await api.patch(`work/workplaces/${p.id}`, { archived: !p.archived });
+            dialog.close(null);
+            await reload();
+          }), { variant: 'ghost' }),
+          button('Delete', inForm(async () => { if (await removePlace(p)) dialog.close(null); }), { variant: 'ghost', icon: 'trash' }),
+        ];
+      } : null,
       onSubmit: async (values) => {
         if (p) {
           await api.patch(`work/workplaces/${p.id}`, values);

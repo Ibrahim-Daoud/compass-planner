@@ -875,6 +875,14 @@ def connect(path: str | Path) -> sqlite3.Connection:
 #: A copy of a database that fails ``PRAGMA quick_check`` is named like this, so it never counts as a backup.
 DAMAGED_PREFIX = "damaged-"
 DAMAGED_KEEP = 3
+#: A daily copy of a database with no records in it is named like this and prunes only its own kind. Without it, a
+#: data file that went missing (a new, empty one is made in its place) would push out a good copy at every start.
+EMPTY_PREFIX = "empty-"
+EMPTY_KEEP = 3
+#: The tables that hold what the user entered. Settings and meta are written by Compass itself on a first start.
+_RECORD_TABLES = ("courses", "events", "attendance", "assessments", "tasks", "day_plans", "focus_sessions",
+                  "people", "decisions", "flashcards", "reviews", "opportunities", "resources",
+                  "workplaces", "work_sessions")
 
 
 def _sound(conn: sqlite3.Connection) -> bool:
@@ -884,9 +892,15 @@ def _sound(conn: sqlite3.Connection) -> bool:
         return False
 
 
+def _has_records(conn: sqlite3.Connection) -> bool:
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return any(conn.execute(f"SELECT 1 FROM {name} LIMIT 1").fetchone() for name in _RECORD_TABLES if name in have)
+
+
 def has_good_backup(backups_dir: str | Path) -> bool:
-    """Whether the folder holds a copy that was not marked as damaged. (Copies made by older versions are unmarked.)"""
-    return any(not p.name.startswith(DAMAGED_PREFIX) for p in Path(backups_dir).glob("*.db"))
+    """Whether the folder holds a copy that was not marked as damaged or empty. (Copies made by older versions are
+    unmarked.)"""
+    return any(not p.name.startswith((DAMAGED_PREFIX, EMPTY_PREFIX)) for p in Path(backups_dir).glob("*.db"))
 
 
 def backup_database(src_path: str | Path, backups_dir: str | Path, now: datetime,
@@ -895,13 +909,14 @@ def backup_database(src_path: str | Path, backups_dir: str | Path, now: datetime
     prefix only, so the copies made before an upgrade or a new term are not pushed out by the daily ones.
 
     A copy that fails the check is kept as ``damaged-prefix-<time>.db`` (the newest 3, for rescue) and prunes no good
-    backup: otherwise every start of a damaged database would push one more of them out."""
+    backup: otherwise every start of a damaged database would push one more of them out. A daily copy with no records
+    in it is kept as ``empty-compass-<time>.db`` (the newest 3) for the same reason."""
     backups_dir = Path(backups_dir)
     backups_dir.mkdir(parents=True, exist_ok=True)
     stamp = now.strftime("%Y%m%d-%H%M%S")
     dest = backups_dir / f"{prefix}-{stamp}.db"
     n = 1
-    while dest.exists() or dest.with_name(DAMAGED_PREFIX + dest.name).exists():
+    while any(dest.with_name(mark + dest.name).exists() for mark in ("", DAMAGED_PREFIX, EMPTY_PREFIX)):
         dest = backups_dir / f"{prefix}-{stamp}-{n}.db"
         n += 1
     src = sqlite3.connect(str(src_path))
@@ -910,6 +925,7 @@ def backup_database(src_path: str | Path, backups_dir: str | Path, now: datetime
         try:
             src.backup(dst)
             sound = _sound(dst)
+            empty = sound and prefix == "compass" and not _has_records(dst)
         finally:
             dst.close()
     except sqlite3.Error:
@@ -920,6 +936,9 @@ def backup_database(src_path: str | Path, backups_dir: str | Path, now: datetime
     if not sound:
         dest = dest.replace(dest.with_name(DAMAGED_PREFIX + dest.name))
         prefix, keep = DAMAGED_PREFIX + prefix, DAMAGED_KEEP
+    elif empty:
+        dest = dest.replace(dest.with_name(EMPTY_PREFIX + dest.name))
+        prefix, keep = EMPTY_PREFIX + prefix, EMPTY_KEEP
     files = sorted(backups_dir.glob(f"{prefix}-*.db"), key=lambda p: (p.stat().st_mtime, p.name))
     for old in files[:-keep] if keep > 0 else files:
         try:
